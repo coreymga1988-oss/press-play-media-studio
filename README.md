@@ -103,6 +103,3 @@ To rebuild the Windows executable from source, run `Build-Windows-EXE.bat` on Wi
 
 The Windows release workflow in `.github/workflows/release-windows.yml` publishes a Windows x64 executable for each `vX.Y.Z` tag. Released builds check the public GitHub repository periodically, verify the release asset SHA-256 digest, download updates in the background, and install the verified executable after the app closes. See [AUTO-UPDATES.md](AUTO-UPDATES.md) for the release process and limitations.
 
-## Unified Windows Browse dialogs
-
-Every Browse action uses the same modern Windows Explorer Common Item Dialog (IFileOpenDialog). Folder mode, video selection, executable selection, and multi-select audio/subtitle selection share that one window implementation. Each action passes its current or relevant path; returned selections are validated absolute filesystem paths and are written to the matching UI field, saved dependency setting, B2 source, or external-track list.

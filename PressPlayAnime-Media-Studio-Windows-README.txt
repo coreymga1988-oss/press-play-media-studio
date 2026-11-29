@@ -30,8 +30,3 @@ AUTOMATIC UPDATES
 - The new executable is installed after you close Media Studio. Active encoding and upload work is not interrupted.
 - Releases are published by pushing semantic-version tags such as v0.7.0. See AUTO-UPDATES.md for details.
 - The existing v0.6.9 executable predates the updater. Install the first updater-enabled GitHub release manually once; later tagged releases update automatically.
-
-UNIFIED WINDOWS BROWSE DIALOGS
-- All Browse buttons use the same modern Windows Explorer Common Item Dialog (IFileOpenDialog).
-- Folder mode, video/executable filters, and external-track multi-select use the same window.
-- Each Browse action opens at its current or relevant path and returns a validated absolute path.

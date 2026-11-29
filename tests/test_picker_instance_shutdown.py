@@ -14,22 +14,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class NativeWindowsDialogTests(unittest.TestCase):
-    def test_folder_and_file_modes_share_modern_explorer_dialog(self):
-        source = (ROOT / "windows_picker.py").read_text(encoding="utf-8")
-        self.assertIn("_CLSID_FILE_OPEN_DIALOG", source)
-        self.assertIn("_IID_FILE_OPEN_DIALOG", source)
-        self.assertIn("_FOS_PICKFOLDERS", source)
-        self.assertNotIn("SHBrowseForFolderW", source)
-        self.assertNotIn("GetOpenFileNameW", source)
+    def test_folder_and_single_file_dialogs_use_v062_win32_apis(self):
+        source = (ROOT / "app.py").read_text(encoding="utf-8")
+        self.assertIn("SHBrowseForFolderW", source)
+        self.assertIn("SHGetPathFromIDListW", source)
+        self.assertIn("GetOpenFileNameW", source)
+        self.assertNotIn("def _powershell_picker", source)
+        self.assertNotIn("NativePicker.ps1", source)
 
-    def test_external_tracks_use_shared_explorer_dialog_multiselect(self):
-        source = (ROOT / "windows_picker.py").read_text(encoding="utf-8")
-        self.assertIn("_FOS_ALLOWMULTISELECT", source)
-        self.assertIn("IFileOpenDialog::GetResults", source)
+    def test_external_tracks_use_native_multiselect_dialog(self):
+        source = (ROOT / "app.py").read_text(encoding="utf-8")
+        self.assertIn("OFN_ALLOWMULTISELECT", source)
+        self.assertIn("0x00000200", source)
         self.assertIn("Choose external audio track(s)", source)
         self.assertIn("Choose external subtitle file(s)", source)
-        self.assertIn("_AUDIO_FILTERS", source)
-        self.assertIn("_SUBTITLE_FILTERS", source)
+        self.assertIn("GetOpenFileNameW", source)
 
     def test_picker_routes_are_unique_and_logger_is_not_an_api_route(self):
         browse_routes = [route for route in app.app.routes if getattr(route, "path", None) == "/api/browse"]

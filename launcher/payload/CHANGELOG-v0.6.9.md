@@ -39,7 +39,3 @@
 - Added a GitHub Actions workflow that builds the Windows executable and publishes it for each pushed `vX.Y.Z` tag. The workflow embeds its own `OWNER/REPOSITORY` automatically.
 - Added a requirements-file hash marker so an app update refreshes the private Python dependencies only when `requirements.txt` changes.
 - The first updater-enabled release must be installed manually once; subsequent tagged stable releases are picked up automatically.
-
-## Unified Browse windows and absolute path handoff
-
-Every Browse action uses the same modern Windows Explorer Common Item Dialog (IFileOpenDialog). Folder mode, video selection, executable selection, and multi-select audio/subtitle selection share that one window implementation. Each action passes its current or relevant path; returned selections are validated absolute filesystem paths and are written to the matching UI field, saved dependency setting, B2 source, or external-track list.
