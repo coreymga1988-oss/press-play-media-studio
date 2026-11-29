@@ -1,0 +1,105 @@
+# PressPlayAnime Media Studio v0.6.9 (Windows x64)
+
+A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
+
+## v0.6.9 create episodes from Backblaze Upload
+
+Added **Add new episode** to the linked publishing panel. After choosing a series, create an episode by entering its season number, episode number, and title. Media Studio suggests the next episode number, asks the website to create the catalog record through the scoped `episode:create` permission, refreshes the local catalog, and selects the new episode automatically. The existing Backblaze publishing flow then uses the generated episode destination. Duplicate season/episode number pairs are rejected by the website. Deploy the matching website update and disconnect/reconnect Media Studio once to receive the new scope.
+
+## v0.6.8 season and episode selector fix
+
+Fixed a frontend event-handler typo that prevented the Season and Episode dropdowns from populating after a series was selected. The series selector now calls the existing season/episode renderer. The fix is included in both the editable interface and the Windows executable's embedded interface. A regression test verifies the event binding.
+
+## Run
+
+Launch `PressPlayAnimeMediaStudio.exe`. The app opens a normal Windows desktop window with a title bar, resize controls, and taskbar presence; it does not open Chrome or Edge as a separate browser. First launch requires internet access so the bootstrapper can install a private Python 3.13 runtime, application packages, and FFmpeg/FFprobe. Shaka Packager and the Backblaze B2 CLI are bundled. End users do not need Python or Go installed. The Microsoft Edge WebView2 Evergreen Runtime must be installed on Windows: https://developer.microsoft.com/microsoft-edge/webview2/.
+
+## Embedded and external tracks
+
+After choosing a video and selecting **Inspect source**, the HLS/DASH Encoder shows embedded audio and subtitle tracks. You can edit each track's display name and language code.
+
+Use **Add external audio files** to select one or more separate soundtrack files. Supported containers/formats include M4A, AAC, MP3, WAV, FLAC, OGG/Opus, Matroska audio, AC-3/E-AC-3, DTS, AIFF, WMA, CAF, AMR, and audio streams in MP4/MKV/MOV. Each selected file contributes its first audio stream and is normalized to AAC-LC stereo 48 kHz / 128 kbps. External audio is assumed to begin in sync with the video's timeline; choose files whose start times already align.
+
+Use **Add external subtitle files** for SRT, ASS, SSA, and WebVTT. Each file is converted to normalized WebVTT, which is packaged for HLS as `.vtt` segments and for DASH as WebVTT-in-ISO-BMFF (`wvtt`). Subtitle cue timestamps are preserved by FFmpeg during conversion. Some ASS/SSA styling may be simplified. Bitmap formats such as PGS and DVD subtitles are not supported without OCR.
+
+You can select multiple external files in one Windows file-picker operation. Every included audio or text track needs a real language code (such as `eng`, `jpn`, `spa`, `fra`, or `deu`). The packager rejects an undefined `und` language, so the UI asks for a language before starting if the source track has none. Two-letter aliases for common languages are normalized (for example, `en` becomes `eng`).
+
+## Output folders and long-running encoding
+
+The final package is created directly inside the selected output folder. Select or create an empty folder before starting to prevent overwriting an existing package. Intermediate video, audio, and subtitle files remain isolated in a per-run subfolder under the selected work folder. There is no maximum encoding duration. After a successful encode, the app uses that exact selected Output directory as the Backblaze upload source; it does not infer the source from generic FFmpeg/codec log lines.
+
+## Long-running job monitoring
+
+The progress monitor uses incremental log cursors rather than repeatedly downloading the entire task log. Status requests are not aborted after 15 seconds; the UI allows up to 60 seconds and identifies timeout, HTTP, and connection errors separately. A missed browser heartbeat while a job is active does not shut down the server or terminate that job. An explicit final-tab close still stops active work and cleans up all app-owned child processes.
+
+## Windows sleep and display behavior
+
+While an encode, package, upload, dependency installation, or managed CLI task is active, the app requests that Windows keep the **system** awake so automatic idle sleep does not suspend the work. It deliberately does not request that the display stay on, so the monitor may turn off according to the user's normal power plan. Once all tracked tasks finish, the app clears its request and normal Windows sleep settings resume.
+
+This request does not override the user explicitly pressing Sleep/Power, a laptop lid action configured to sleep, critical-battery safeguards, or administrator-enforced power policy. Windows may still suspend in those cases. The application does not use Away Mode.
+
+## Native Windows window and shutdown
+
+The native WebView window loads the same `web/` HTML, CSS, and JavaScript served by FastAPI. Refreshing the page no longer releases the local server lease belonging to the refreshed page. Each loaded page has its own identifier, so a delayed unload from the old document cannot disconnect the replacement page. Static UI assets are versioned to avoid stale cached JavaScript.
+
+Closing the desktop window sends the existing page-specific disconnect beacon, allowing FastAPI to stop the backend and cancel app-owned child processes. The Go launcher supervises both the WebView host and backend in Windows Job Objects. Choosing Exit shuts down immediately. Closing the app during an encode or upload cancels that operation, and partial output must not be published. Cleanup is scoped to processes started by this application and does not terminate unrelated processes with the same executable names.
+
+All file and folder Browse buttons use the same direct Windows native Shell/common-dialog implementation used by v0.6.2. Folder selection uses SHBrowseForFolderW; video/executable selection and external audio/subtitle multi-selection use GetOpenFileNameW. The backend and frontend serialize picker requests, and the lock is always released after selection, cancellation, or error.
+
+The launcher has a per-user single-instance mutex, and the backend has a separate instance guard. A second launch is rejected instead of creating another local server. The launcher verifies the backend's version and per-launch nonce before navigating the native window to the app, so it will not attach to an older or unrelated local service that happens to answer on the selected port.
+
+## Backblaze upload and Activity
+
+The Backblaze uploader requires fresh authorization for each upload session, a preview, and explicit confirmation. The Overview Activity panel displays active encoding, upload, preview, and dependency tasks.
+
+If Backblaze reports `Application key is restricted to bucket: <bucket-name>` because the key cannot list buckets, the uploader uses that exact permitted bucket automatically. When a key can list multiple buckets, all returned buckets remain available in the chooser.
+
+## Build from source
+
+Build the release on a 64-bit Windows computer with Python 3.13 x64 installed. Run `Build-Windows-EXE.bat` from the project root. The script automatically downloads and SHA-256 verifies the official portable Go 1.27.4 Windows x64 toolchain into `.build-tools` on the first build; it derives the project root from the script location (so paths containing spaces are supported), does not install Go system-wide, and does not require Go on PATH. The script then creates an isolated `.build-venv`, installs the pinned PyInstaller and pywebview build requirements, packages `desktop_host.py` with PyInstaller in `onedir` mode directly into `launcher/payload/desktop_host` (avoiding a separate Windows copy step), then embeds that bundle into the Go launcher, and produces `PressPlayAnimeMediaStudio.exe`. The first build needs internet access to download Go (about 75 MB). PyInstaller is not a cross-compiler, so this Windows build must be performed on Windows. End users do not need Python or Go installed.
+
+For direct development launches, `Run-PressPlayAnime-Media-Studio.bat` installs `requirements.txt` plus `requirements-desktop.txt` and runs `app.py` in a native pywebview window. The Go-packaged release uses the separately frozen host to show setup progress before the private Python backend is installed. The backend requirements remain separate from the PyInstaller build requirements.
+
+## Verification note
+
+The regression suite covers the existing Browse routes, Win32 folder/file dialog routes, picker lock release, text/plain disconnect beacons, duplicate-instance detection, launcher health nonces, process-tree cleanup, and the new loopback-only WebView startup URL validator. JavaScript syntax and Windows x64 cross-compilation can be checked in the build environment. The packaged WebView2 host, native Windows dialogs, and window-close behavior still require a real Windows desktop build and test.
+
+
+## HLS and DASH manifest validation
+
+After packaging, the encoder maps each audio and subtitle rendition to its own generated playlist/segment path. HLS language and display-name metadata are normalized, and every video variant is checked to reference the audio and subtitle groups that actually exist in the master playlist. DASH audio and text AdaptationSets are matched by their own SegmentTemplate paths and receive normalized language, Label, and Role values. The validator still checks real playlist files, segment files, AAC-LC and `wvtt` codecs, initialization segments, and WebVTT headers. This prevents known Shaka metadata conventions from triggering false failures without allowing incomplete packages through.
+
+## Embedded and optional external tracks
+
+The encoder automatically uses all supported audio and subtitle tracks embedded in the source video. External audio/subtitle files are optional add-ons and are processed only when explicitly selected. If no external files are selected, both external track lists remain empty.
+
+
+## v0.6.6 native picker restoration and shutdown reliability
+
+- Folder selection uses the v0.6.2 Windows Shell folder picker (`SHBrowseForFolderW`).
+- Video and executable selection use the v0.6.2 common file dialog (`GetOpenFileNameW`).
+- External audio and subtitle selection use the same native file dialog with multi-select enabled.
+- The internal picker logger is no longer registered as a duplicate `/api/browse` route; one route handles folders/single files and one route handles multiple external tracks.
+- Both `pagehide` and `beforeunload` send the page-specific disconnect beacon. Duplicate delivery is safe because disconnects are scoped to a unique document ID.
+- The idle backend heartbeat fallback remains 150 seconds; active work is still protected from ambiguous missed heartbeats and is not terminated just because a browser timer was throttled.
+- The Windows launcher and backend single-instance mutexes continue to prevent a second copy from silently attaching to an existing server; unrelated Python and browser processes are never killed by name.
+
+
+## v0.6.7 PressPlayAnime episode publishing integration
+
+Media Studio can now pair with the PressPlayAnime website using a short-lived device code. The website issues a revocable, scoped 60-day token; on Windows it is protected with Windows DPAPI in the local application data directory. The token is not the user's website password or browser session.
+
+On the Backblaze Upload page, choose a series, season, and episode from the live website catalog. Media Studio computes the matching `episodes/<series-slug>/sNNeNN` destination (for example, `episodes/my-series/s01e02`), requires the website's configured private video bucket, retains the existing dry-run preview and explicit upload confirmation, and registers detected HLS/DASH manifests after the B2 upload succeeds. The website verifies the target episode, destination, and B2 objects before updating the episode's `hlsUrl`, `dashUrl`, and/or `videoUrl` fields. It does not publish the episode or change premium/release/region settings.
+
+If upload succeeds but the website registration step fails, Media Studio keeps the registration request and exposes a retry button so the video does not need to be uploaded again. Standalone B2 uploads remain available when no episode is selected.
+
+The website must be deployed before using this feature. Configure its private video bucket and credentials (`B2_PRIVATE_BUCKET` and the existing private B2 endpoint/key settings); the website's credentials need permission to verify objects with `HeadObject`. The Backblaze key entered in Media Studio must be allowed to write to that exact private bucket. An Admin, or a Moderator with Content permission, approves the device code. Approved connections can be reviewed and revoked in Admin → Media Studio Connections.
+
+Existing episodes are migrated additively with `seasonNumber` defaulting to Season 1 when unset; edit the season in Admin → Series & Episodes when needed. The website's normal startup migration adds the missing column automatically.
+
+To rebuild the Windows executable from source, run `Build-Windows-EXE.bat` on Windows (Go 1.27.4 is provisioned automatically by the build script; no system installation required). The executable must be rebuilt after replacing the embedded `launcher/payload` files with this v0.6.9 source.
+
+## Automatic updates
+
+The Windows release workflow in `.github/workflows/release-windows.yml` publishes a Windows x64 executable for each `vX.Y.Z` tag. Released builds check the public GitHub repository periodically, verify the release asset SHA-256 digest, download updates in the background, and install the verified executable after the app closes. See [AUTO-UPDATES.md](AUTO-UPDATES.md) for the release process and limitations.
+

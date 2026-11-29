@@ -1,0 +1,11 @@
+Third-party software and binary notices
+
+Python: The private CPython runtime is obtained from python.org (Python Software Foundation License). It is installed into the application's private data folder at first launch.
+
+FFmpeg/FFprobe: The private Windows Essentials package is obtained from Gyan Doshi's FFmpeg builds (https://www.gyan.dev/ffmpeg/builds/). FFmpeg's own `-L` output identifies the build's licensing configuration. The package is downloaded over HTTPS and checked against the publisher SHA-256 file before extraction.
+
+Shaka Packager: The supplied Windows executable is included from the user's uploaded project dependency. Upstream project: https://github.com/shaka-project/shaka-packager
+
+Backblaze B2 CLI: The supplied Windows executable is included from the user's uploaded project dependency. Upstream project: https://github.com/Backblaze/B2_Command_Line_Tool
+
+Python packages (FastAPI, Uvicorn, Pydantic, and transitive dependencies) are installed from their published Python package distributions at first launch. Their individual license metadata is included in their respective distributions.

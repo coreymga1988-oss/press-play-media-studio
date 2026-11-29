@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="local-app-token" content="__LOCAL_APP_TOKEN__">
+  <meta name="color-scheme" content="dark">
+  <title>PressPlayAnime Media Studio</title>
+  <link rel="stylesheet" href="/static/styles.css?v=0.6.9">
+  <script src="/static/app.js?v=0.6.9" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">PA</div>
+        <div><div class="brand-name">PressPlayAnime</div><div class="brand-sub">MEDIA STUDIO</div></div>
+      </div>
+      <div class="local-pill"><span class="pulse"></span> Running locally on this PC</div>
+      <nav class="nav" aria-label="Main navigation">
+        <button class="nav-item active" data-page="home"><span class="nav-icon">◈</span> Overview</button>
+        <button class="nav-item" data-page="encoder"><span class="nav-icon">▣</span> HLS/DASH Encoder</button>
+        <button class="nav-item" data-page="backblaze"><span class="nav-icon">☁</span> Backblaze Upload</button>
+        <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span> Settings</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="side-note"><span class="tiny-dot"></span> Files stay on your computer until you upload them.</div>
+        <button class="nav-item quit" id="exitApp"><span class="nav-icon">↗</span> Close application</button>
+        <div class="version">Version 0.6.9 · Windows</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div><div class="eyebrow">LOCAL VIDEO WORKFLOW</div><h1 id="pageTitle">Overview</h1></div>
+        <div class="topbar-right"><span class="local-tag"><span class="tiny-dot"></span> LOCAL</span><button class="icon-button" id="refreshAll" title="Refresh status">↻</button></div>
+      </header>
+
+      <section class="page active" id="page-home">
+        <div class="hero">
+          <div><div class="eyebrow light">ENCODE · PACKAGE · DELIVER</div><h2>Your video workflow,<br>in one place.</h2><p>Create HLS and MPEG-DASH video packages and optionally sync the finished folder to Backblaze B2.</p><div class="hero-actions"><button class="btn btn-white" data-goto="encoder">Start an encode <span>→</span></button><button class="btn btn-ghost" data-goto="backblaze">Upload a folder</button></div></div>
+          <div class="hero-art" aria-hidden="true"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="play-card"><div class="play-triangle"></div><div class="play-lines"><i></i><i></i><i></i></div></div><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div></div>
+        </div>
+        <div class="section-heading"><div><div class="eyebrow">WORKSPACE</div><h2>Quick access</h2></div><span class="muted small" id="dependencySummary">Checking dependencies…</span></div>
+        <div class="quick-grid">
+          <button class="quick-card" data-goto="encoder"><div class="quick-icon purple">▣</div><div class="quick-title">HLS/DASH Encoder</div><div class="quick-copy">Inspect a source, configure tracks, and create DASH + HLS output.</div><div class="quick-link">Open encoder <span>→</span></div></button>
+          <button class="quick-card" data-goto="backblaze"><div class="quick-icon blue">☁</div><div class="quick-title">Backblaze Upload</div><div class="quick-copy">Choose a folder, authorize, preview the sync, and upload.</div><div class="quick-link">Open uploader <span>→</span></div></button>
+          <button class="quick-card" data-goto="settings"><div class="quick-icon amber">⚙</div><div class="quick-title">Settings & tools</div><div class="quick-copy">Configure paths or automatically install missing dependencies.</div><div class="quick-link">Manage tools <span>→</span></div></button>
+        </div>
+        <div class="section-heading"><div><div class="eyebrow">ACTIVITY</div><h2>Current task</h2></div></div>
+        <div class="panel job-panel" id="homeJob"><div class="empty-state"><div class="empty-symbol">◷</div><strong>No active task</strong><span>Encoding and upload progress will appear here.</span></div></div>
+        <div class="notice notice-soft"><span class="notice-icon">ⓘ</span><div><strong>Local-first by design</strong><p>The desktop interface communicates with a small service on this computer. Video processing runs locally. Backblaze access is only used when you authorize an upload session.</p></div></div>
+      </section>
+
+      <section class="page" id="page-encoder">
+        <div class="page-intro"><div class="eyebrow">HLS/DASH OUTPUT</div><h2>Prepare an adaptive package</h2><p>Choose a source video, review its tracks, and create aligned HLS and MPEG-DASH renditions.</p></div>
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-head"><div><div class="eyebrow">STEP 01</div><h3>Source & folders</h3></div><span class="step-mark">1</span></div>
+            <div class="field"><label for="inputFile">Input video</label><div class="input-action"><input id="inputFile" placeholder="Choose a source video file…"><button class="btn btn-secondary" id="browseInput">Browse</button></div><div class="help">Select the source file to inspect and encode. Avoid commas in the file path for compatibility with the current packager descriptor.</div></div>
+            <div class="field"><label for="workRoot">Working directory</label><div class="input-action"><input id="workRoot" placeholder="Choose a temporary work folder…"><button class="btn btn-secondary" id="browseWork">Browse</button></div><div class="help">Temporary video, audio, and subtitle files are stored in a separate per-run folder under this location.</div></div>
+            <div class="field"><label for="outputRoot">Output directory</label><div class="input-action"><input id="outputRoot" placeholder="Choose a finished output folder…"><button class="btn btn-secondary" id="browseOutput">Browse</button></div><div class="help">The finished HLS/DASH package is written directly into this folder. Choose or create an empty folder.</div></div>
+            <div class="actions"><button class="btn btn-primary" id="inspectSource">Inspect source <span>→</span></button></div>
+          </div>
+          <div class="panel source-panel" id="sourceSummary"><div class="empty-state"><div class="empty-symbol">⌕</div><strong>Source not inspected</strong><span>Choose a video and select Inspect source to detect its streams and resolution.</span></div></div>
+        </div>
+        <div class="panel track-panel hidden" id="trackPanel">
+          <div class="panel-head"><div><div class="eyebrow">STEP 02</div><h3>Audio & subtitle metadata</h3></div><span class="muted small" id="trackCount"></span></div>
+          <p class="muted small">Edit embedded tracks or add separate audio and subtitle files. Every included audio/subtitle track needs a real three-letter language code (for example eng or jpn); the packager cannot accept an undefined “und” language. External audio should already be synchronized to the video start.</p>
+          <datalist id="trackLanguageCodes"><option value="eng">English</option><option value="jpn">Japanese</option><option value="spa">Spanish</option><option value="fra">French</option><option value="deu">German</option><option value="ita">Italian</option><option value="por">Portuguese</option><option value="zho">Chinese</option><option value="kor">Korean</option><option value="rus">Russian</option></datalist>
+          <div class="track-columns">
+            <div>
+              <h4>Audio tracks</h4>
+              <div id="audioTracks"></div>
+              <div class="track-external-actions"><button class="btn btn-secondary" id="addExternalAudio">＋ Add external audio files</button><span class="help">Add separate audio files as additional selectable language or soundtrack tracks.</span></div>
+              <div id="externalAudioTracks"></div>
+            </div>
+            <div>
+              <h4>Subtitle tracks</h4>
+              <div id="subtitleTracks"></div>
+              <div class="track-external-actions"><button class="btn btn-secondary" id="addExternalSubtitles">＋ Add external subtitle files</button><span class="help">Supports SRT, ASS/SSA, and WebVTT files.</span></div>
+              <div id="externalSubtitleTracks"></div>
+              <div id="subtitleDiagnostics"></div>
+            </div>
+          </div>
+          <div class="encoder-footer"><div class="encoder-note"><span class="tiny-dot green"></span><span>Source-limited ladder: 360p → 480p → 720p → 1080p. No upscaling.</span></div><button class="btn btn-primary" id="startEncode">Start encoding <span>→</span></button></div>
+        </div>
+        <div class="panel hidden" id="encodeJobPanel"><div class="panel-head"><div><div class="eyebrow">STEP 03</div><h3>Encoding progress</h3></div><span class="status-badge" id="encodeStatus">Queued</span></div><div id="encodeJobMount"></div></div>
+      </section>
+
+      <section class="page" id="page-backblaze">
+        <div class="page-intro"><div class="eyebrow">BACKBLAZE B2</div><h2>Upload a finished folder</h2><p>Authorization is required for each upload session. Preview the proposed sync before confirming the transfer.</p></div>
+        <div class="panel" id="pressPlayPanel">
+          <div class="panel-head"><div><div class="eyebrow">STREAMING PLATFORM</div><h3>Publish to PressPlayAnime</h3><p class="muted small">Connect your admin account, choose the catalog episode, and register its media automatically after the B2 upload succeeds.</p></div><span class="status-badge" id="pressConnectionBadge">Not connected</span></div>
+          <div class="field"><label for="pressApiUrl">Streaming website URL</label><input id="pressApiUrl" type="url" placeholder="https://your-pressplayanime-site.com"><div class="help">Use the public HTTPS URL of your PressPlayAnime website. Localhost is supported for development only.</div></div>
+          <div class="actions spread"><button class="btn btn-primary" id="pressConnect">Connect to PressPlayAnime <span>→</span></button><div class="actions" style="margin-top:0"><button class="btn btn-secondary" id="pressRefreshCatalog" disabled>Refresh catalog</button><button class="btn btn-secondary" id="pressDisconnect" disabled>Disconnect</button></div></div>
+          <div class="help" id="pressConnectionStatus" role="status">Not connected. You can still use Backblaze uploads without linking an episode.</div>
+          <div class="notice notice-soft hidden" id="pressPairNotice"><span class="notice-icon">🔐</span><div><strong>Approve this device</strong><p>Sign in to your PressPlayAnime website with an Admin account or a Moderator account with Content permission, then enter this one-time code:</p><p><strong id="pressPairCode" style="font-size:18px;letter-spacing:2px"></strong></p><p><a id="pressPairLink" href="#" target="_blank" rel="noopener noreferrer">Open approval page</a> · Code expires after 10 minutes.</p></div></div>
+          <div class="divider"></div>
+          <div class="track-columns">
+            <div class="field"><label for="pressSeries">Series</label><select id="pressSeries" disabled><option value="">Connect to load series</option></select><button class="btn btn-secondary" id="pressAddEpisode" type="button" disabled style="margin-top:8px">＋ Add new episode</button></div>
+            <div class="field"><label for="pressSeason">Season</label><select id="pressSeason" disabled><option value="">Select a series first</option></select></div>
+            <div class="field"><label for="pressEpisode">Episode</label><select id="pressEpisode" disabled><option value="">Select a season first</option></select></div>
+            <div class="field"><label>Backblaze destination</label><div class="stat"><strong id="pressTargetPath">Choose an episode to generate its folder</strong><span>Episode-specific object prefix</span></div></div>
+          </div>
+          <div class="panel hidden episode-create" id="pressNewEpisodePanel">
+            <div class="panel-head"><div><div class="eyebrow">SERIES CATALOG</div><h3>Add a new episode</h3><p class="muted small" id="pressNewEpisodeSeries">Create an episode under the selected series. It will be added to your website catalog and selected for this upload.</p></div><button class="btn btn-secondary" id="pressCancelNewEpisode" type="button">Cancel</button></div>
+            <div class="track-columns">
+              <div class="field"><label for="pressNewSeason">Season number</label><input id="pressNewSeason" type="number" min="1" max="999" step="1" value="1"></div>
+              <div class="field"><label for="pressNewEpisodeNumber">Episode number</label><input id="pressNewEpisodeNumber" type="number" min="1" max="100000" step="1" value="1"></div>
+            </div>
+            <div class="field"><label for="pressNewEpisodeTitle">Episode title</label><input id="pressNewEpisodeTitle" maxlength="180" placeholder="Episode title"></div>
+            <div class="actions"><button class="btn btn-primary" id="pressCreateEpisode" type="button">Create episode and select it <span>→</span></button></div>
+            <div class="help" id="pressCreateEpisodeStatus" role="status">The new episode is saved to your streaming site's database. This does not upload or publish any video by itself.</div>
+          </div>
+          <div class="help" id="pressBucketNotice">The website's configured private video bucket will be required for linked publishing. Existing standalone Backblaze uploads remain available.</div>
+        </div>
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-head"><div><div class="eyebrow">STEP 01</div><h3>Choose local source</h3></div><span class="step-mark">1</span></div>
+            <div class="field"><label for="b2Source">Folder to upload</label><div class="input-action"><input id="b2Source" placeholder="Select the folder to synchronize…"><button class="btn btn-secondary" id="browseB2Source">Browse</button></div></div>
+            <div class="field"><label for="b2Destination">Destination folder inside the bucket</label><input id="b2Destination" placeholder="Anime/Series Name/Season 01"><div class="help">This becomes a folder-like object prefix in your selected bucket.</div></div>
+            <div class="field"><label for="b2Bucket">Destination bucket</label><select id="b2Bucket" disabled><option value="">Authorize first to load buckets</option></select></div>
+            <div class="divider"></div>
+            <div class="panel-head"><div><div class="eyebrow">STEP 02</div><h3>Authorize this session</h3></div><span class="lock-mark">♙</span></div>
+            <div class="field"><label for="b2KeyId">Application Key ID</label><input id="b2KeyId" autocomplete="off" placeholder="Enter Backblaze Application Key ID"></div>
+            <div class="field"><label for="b2ApplicationKey">Application Key</label><input id="b2ApplicationKey" type="password" autocomplete="new-password" placeholder="Enter Backblaze Application Key"></div>
+            <div class="actions spread"><button class="btn btn-secondary" id="endB2Session" disabled>End session</button><button class="btn btn-primary" id="authorizeB2">Authorize & load buckets <span>→</span></button></div>
+            <div class="help" id="b2AuthStatus">Use a restricted Backblaze Application Key with the required bucket permissions. Credentials are not written to application settings.</div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div><div class="eyebrow">TRANSFER WORKFLOW</div><h3>Review before upload</h3></div><span class="step-mark">3</span></div>
+            <div class="workflow-step"><div class="workflow-number">01</div><div><strong>Authorize</strong><p>Enter an Application Key for this session and load the permitted buckets.</p></div></div>
+            <div class="workflow-step"><div class="workflow-number">02</div><div><strong>Preview sync</strong><p>The B2 CLI runs with <code>--dry-run</code>. No files are uploaded during preview.</p></div></div>
+            <div class="workflow-step"><div class="workflow-number">03</div><div><strong>Confirm upload</strong><p>Review the preview, then explicitly confirm the real upload.</p></div></div>
+            <div class="notice notice-warn"><span class="notice-icon">!</span><div><strong>Deletion is disabled</strong><p>The current sync command does not delete files that exist only in the bucket. It compares by file name and modification time.</p></div></div>
+            <div class="actions"><button class="btn btn-secondary full" id="previewB2" disabled>Preview upload <span>→</span></button><button class="btn btn-primary full" id="uploadB2" disabled>Confirm & upload <span>↑</span></button></div>
+            <div class="muted small" id="previewState">A successful preview is required before the upload button becomes available.</div><div class="actions"><button class="btn btn-secondary hidden" id="pressRetryRegister">Retry episode registration</button></div>
+          </div>
+        </div>
+        <div class="panel hidden" id="b2JobPanel"><div class="panel-head"><div><div class="eyebrow">TRANSFER STATUS</div><h3>Backblaze activity</h3></div><span class="status-badge" id="b2Status">Queued</span></div><div id="b2JobMount"></div></div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="page-intro"><div class="eyebrow">PREFERENCES & TOOLS</div><h2>Application settings</h2><p>Save your folder preferences, configure executable locations, or install missing tools directly into a managed folder.</p></div>
+        <div class="panel">
+          <div class="panel-head"><div><div class="eyebrow">DEPENDENCY MANAGER</div><h3>Required tools</h3><p class="muted small">PressPlayAnime Media Studio can download and configure these dependencies for you.</p></div><button class="btn btn-secondary" id="refreshDependencies">Check again ↻</button></div>
+          <div class="field"><label for="installRoot">Managed installation folder</label><div class="input-action"><input id="installRoot" placeholder="%LOCALAPPDATA%\PressPlayAnimeMediaStudio\tools"><button class="btn btn-secondary" id="browseInstallRoot">Browse</button></div><div class="help">New downloads are installed into subfolders here. Changing this folder affects future installs, not already-installed tools.</div></div>
+          <div id="dependencyList" class="dependency-list"><div class="loading-row">Checking configured executable paths…</div></div>
+          <div class="panel hidden" id="dependencyJobPanel" style="margin-top:14px;background:#0e1728"><div class="panel-head"><div><div class="eyebrow">DEPENDENCY INSTALLER</div><h3>Download & installation progress</h3></div><span class="status-badge" id="dependencyJobStatus">Queued</span></div><div id="dependencyJobMount"></div></div>
+          <div class="actions spread"><span class="muted small" id="dependencyMessage">Paths are saved locally in your Windows user profile.</span><button class="btn btn-primary" id="saveSettings">Save settings</button></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><div><div class="eyebrow">DEFAULT LOCATIONS</div><h3>Working folders</h3></div></div>
+          <div class="field"><label for="settingsWorkRoot">Default working directory</label><div class="input-action"><input id="settingsWorkRoot"><button class="btn btn-secondary" id="browseSettingsWork">Browse</button></div></div>
+          <div class="field"><label for="settingsOutputRoot">Default output directory</label><div class="input-action"><input id="settingsOutputRoot"><button class="btn btn-secondary" id="browseSettingsOutput">Browse</button></div></div>
+          <div class="actions"><button class="btn btn-primary" id="saveFolders">Save folder preferences</button></div>
+        </div>
+        <div class="notice notice-soft"><span class="notice-icon">ⓘ</span><div><strong>Download safety</strong><p>Installers use fixed upstream HTTPS sources and verify SHA-256 where the publisher provides a checksum. An update is staged and tested before replacing the current tool. FFmpeg and FFprobe are installed as one package.</p></div></div>
+      </section>
+
+      <footer class="footer"><span>PressPlayAnime Media Studio</span><span>Local processing · User-controlled uploads</span></footer>
+    </main>
+  </div>
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+  <dialog id="confirmDialog" class="confirm-dialog"><form method="dialog"><div class="dialog-icon">↑</div><h3>Confirm Backblaze upload</h3><p id="confirmText">Upload the selected folder to the selected bucket?</p><div class="dialog-actions"><button class="btn btn-secondary" value="cancel">Cancel</button><button class="btn btn-primary" id="confirmUpload" value="confirm">Upload files</button></div></form></dialog>
+</body>
+</html>

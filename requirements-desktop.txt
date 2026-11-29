@@ -1,0 +1,3 @@
+# Additional GUI dependency for running app.py directly on Windows.
+# The packaged launcher uses desktop_host.exe built from requirements-build.txt.
+pywebview==6.2.1

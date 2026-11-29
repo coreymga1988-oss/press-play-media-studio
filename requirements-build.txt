@@ -1,0 +1,4 @@
+# Build-time dependencies for the standalone Windows WebView2 host.
+# These are installed only on the Windows computer that builds the EXE.
+pyinstaller==6.22.3
+pywebview==6.2.1

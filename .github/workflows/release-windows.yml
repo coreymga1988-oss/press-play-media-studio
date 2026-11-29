@@ -1,0 +1,72 @@
+name: Build and publish Windows desktop release
+
+on:
+  push:
+    tags:
+      - "v*"
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set release version and updater repository
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { Get-Content VERSION -Raw }
+          $tag = $tag.Trim()
+          if ($tag -notmatch '^v?(\d+\.\d+\.\d+)$') {
+            throw "Release tag/version '$tag' must be semantic version X.Y.Z (for example v0.7.0)."
+          }
+          $version = $Matches[1]
+          "PPA_APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $updateConfig = @{
+            enabled = $true
+            repository = $env:GITHUB_REPOSITORY
+            asset_name = 'PressPlayAnimeMediaStudio.exe'
+            check_interval_hours = 1
+          }
+          $updateConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath 'launcher/update-config.json' -Encoding ascii
+
+          # Keep the version visible in the native UI in sync with the executable tag.
+          foreach ($file in @('web/index.html', 'launcher/payload/web/index.html')) {
+            if (Test-Path -LiteralPath $file) {
+              $content = Get-Content -LiteralPath $file -Raw
+              $content = [regex]::Replace($content, 'Version\s+\d+\.\d+\.\d+', "Version $version")
+              $cacheReplacement = '${1}' + $version
+              $content = [regex]::Replace($content, '(\?v=)\d+\.\d+\.\d+', $cacheReplacement)
+              Set-Content -LiteralPath $file -Value $content -Encoding utf8 -NoNewline
+            }
+          }
+
+      - name: Install Python 3.13 x64
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+
+      - name: Build Windows executable
+        shell: cmd
+        env:
+          CI: 'true'
+        run: call Build-Windows-EXE.bat
+
+      - name: Generate release checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -LiteralPath 'PressPlayAnimeMediaStudio.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  PressPlayAnimeMediaStudio.exe" | Set-Content -LiteralPath 'PressPlayAnimeMediaStudio.exe.sha256' -Encoding ascii
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            PressPlayAnimeMediaStudio.exe
+            PressPlayAnimeMediaStudio.exe.sha256
