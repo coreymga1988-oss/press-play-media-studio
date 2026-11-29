@@ -1,4 +1,4 @@
-PRESSPLAYANIME MEDIA STUDIO - WINDOWS X64 v0.7.2 (NATIVE WEBVIEW2 BUILD)
+PRESSPLAYANIME MEDIA STUDIO - WINDOWS X64 v0.7.3 (NATIVE WEBVIEW2 BUILD)
 
 INSTALL / START
 1. Extract the complete release ZIP to a folder you control.
@@ -21,6 +21,7 @@ WINDOWS EXPLORER BROWSE DIALOGS
 - Folder, source video, executable, external audio, and external subtitle Browse actions all use the same Windows Explorer Common Item Dialog.
 - External audio and subtitle selections support multi-select.
 - Browse starts at the current field's folder when that location exists.
+- The private Python runtime explicitly includes the extracted app directory in its module search path, so the bundled native picker module can be imported.
 
 DATA AND SETTINGS
 Keep the PressPlayAnimeMediaStudio_Data folder alongside the executable (or in the configured per-user LocalAppData location). It contains the private Python runtime, installed dependencies, settings, application data, and the extracted PyInstaller WebView host. Do not delete it when updating unless you intentionally want to reset the application.

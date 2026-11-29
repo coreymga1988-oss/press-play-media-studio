@@ -22,6 +22,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+# The private Windows embeddable Python runtime is configured with a
+# python313._pth file. That file replaces normal sys.path initialization and
+# intentionally ignores PYTHONPATH/current-directory additions. app.py is
+# launched by absolute path, so explicitly add its sibling-module directory
+# before importing local modules such as windows_picker.py.
+def _ensure_app_module_dir_on_path() -> str:
+    """Make sibling app modules importable with the isolated embedded runtime."""
+    module_dir = str(Path(__file__).resolve().parent)
+    if module_dir not in sys.path:
+        sys.path.insert(0, module_dir)
+    return module_dir
+
+
+APP_MODULE_DIR = _ensure_app_module_dir_on_path()
+
+from windows_picker import PickerError, select_files, select_path
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -405,8 +422,6 @@ def _native_dialog(kind: str, initial_path: str | None = None) -> str:
     """Open every single-item Browse action through the shared Explorer dialog."""
     if os.name != "nt":
         raise HTTPException(400, "Native file browsing is supported by the Windows build.")
-    from windows_picker import PickerError, select_path
-
     try:
         return select_path(kind, initial_path=initial_path)
     except PickerError as exc:
@@ -417,8 +432,6 @@ def _native_multi_file_dialog(kind: str, initial_path: str | None = None) -> lis
     """Open external audio/subtitle selection through the same Explorer dialog."""
     if os.name != "nt":
         raise HTTPException(400, "Native file browsing is supported by the Windows build.")
-    from windows_picker import PickerError, select_files
-
     try:
         return select_files(kind, initial_path=initial_path)
     except PickerError as exc:

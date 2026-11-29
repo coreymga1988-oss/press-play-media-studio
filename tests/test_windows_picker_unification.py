@@ -85,8 +85,8 @@ class UnifiedWindowsPickerTests(unittest.TestCase):
 
     def test_backend_uses_the_shared_picker_for_both_routes(self):
         source = (ROOT / "app.py").read_text(encoding="utf-8")
-        self.assertIn("from windows_picker import PickerError, select_path", source)
-        self.assertIn("from windows_picker import PickerError, select_files", source)
+        self.assertIn("from windows_picker import PickerError, select_files, select_path", source)
+        self.assertIn("APP_MODULE_DIR = _ensure_app_module_dir_on_path()", source)
         self.assertIn("_native_dialog(kind, initial_path.strip() or None)", source)
         self.assertIn("_native_multi_file_dialog(kind, initial_path.strip() or None)", source)
         self.assertEqual(source.count('@app.get("/api/browse")'), 1)

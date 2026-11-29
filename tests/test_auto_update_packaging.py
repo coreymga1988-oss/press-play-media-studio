@@ -106,7 +106,7 @@ def test_picker_is_embedded_and_checked_before_backend_startup():
     assert "windows_picker.py" in LAUNCHER
     assert (ROOT / "launcher" / "payload" / "windows_picker.py").is_file()
     assert (ROOT / "windows_picker.py").read_bytes() == (ROOT / "launcher" / "payload" / "windows_picker.py").read_bytes()
-    assert "from windows_picker import PickerError, select_path" in APP
+    assert "from windows_picker import PickerError, select_files, select_path" in APP
 
 
 def test_release_workflow_injects_repository_and_publishes_expected_asset():

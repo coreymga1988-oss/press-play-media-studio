@@ -17,7 +17,7 @@ class NativeWindowsDialogTests(unittest.TestCase):
     def test_folder_and_file_modes_share_windows_common_item_dialog(self):
         source = (ROOT / "app.py").read_text(encoding="utf-8")
         picker = (ROOT / "windows_picker.py").read_text(encoding="utf-8")
-        self.assertIn("from windows_picker import PickerError, select_path", source)
+        self.assertIn("from windows_picker import PickerError, select_files, select_path", source)
         self.assertIn("_CLSID_FILE_OPEN_DIALOG", picker)
         self.assertIn("CoCreateInstance(", picker)
         self.assertNotIn("SHBrowseForFolderW", source)

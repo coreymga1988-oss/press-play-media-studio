@@ -1,12 +1,12 @@
-# PressPlayAnime Media Studio v0.7.2 (Windows x64)
+# PressPlayAnime Media Studio v0.7.3 (Windows x64)
 
 A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
 
-## v0.7.2 startup updates and unified Windows Browse dialogs
+## v0.7.3 native Windows picker import-path fix
 
 Updater-enabled releases check GitHub Releases before opening the main app. The startup window shows download progress, verifies the expected file size and GitHub SHA-256 digest, then hands the verified EXE to a separate Windows installer window. The installer displays progress as it backs up the current EXE, replaces it, and starts the updated version. Settings also includes **Check for updates**; a manual update is staged while the app remains open and installed when the user closes it. The app version shown in the interface is injected from the release tag.
 
-All Browse controls now share one Windows Explorer Common Item Dialog implementation (`windows_picker.py`) for folders, videos, executables, and multi-select external audio/subtitle files. The Go launcher embeds the module in `launcher/payload` and checks that it was extracted before starting the backend.
+All Browse controls share one Windows Explorer Common Item Dialog implementation (`windows_picker.py`) for folders, videos, executables, and multi-select external audio/subtitle files. The private Python runtime uses a `python313._pth` file that overrides normal module search-path discovery; the backend now explicitly adds the extracted application directory to `sys.path` before importing the native picker. This fixes the `No module named 'windows_picker'` failure without replacing the native Windows dialog. The Go launcher still embeds and verifies the module before starting the backend.
 
 The current v0.6.9 installation must be manually upgraded to the first updater-enabled release. Automatic GitHub updates require a public repository; no private access token is embedded in the app. See [AUTO-UPDATES.md](AUTO-UPDATES.md).
 
@@ -70,7 +70,7 @@ For direct development launches, `Run-PressPlayAnime-Media-Studio.bat` installs 
 
 ## Verification note
 
-The regression suite covers the shared Windows picker modes and filters, Browse routes and initial paths, picker lock release, text/plain disconnect beacons, duplicate-instance detection, launcher health nonces, updater startup ordering, verified install/relaunch handoff, and version injection. JavaScript syntax and Windows x64 cross-compilation are checked in this source environment. The packaged WebView2 host, native Windows dialogs, PowerShell installer window, and full update/relaunch sequence still require a real Windows desktop build and test.
+The regression suite covers the isolated Python module-search path used by the private runtime, shared Windows picker modes and filters, Browse routes and initial paths, picker lock release, text/plain disconnect beacons, duplicate-instance detection, launcher health nonces, updater startup ordering, verified install/relaunch handoff, and version injection. JavaScript syntax, Python compilation, Windows x64 GUI cross-compilation, and Go vet are checked in this source environment. The native Windows COM dialog, packaged WebView2 host, installer window, and full update/relaunch sequence still require a real Windows desktop build and test.
 
 
 ## HLS and DASH manifest validation
@@ -104,7 +104,7 @@ The website must be deployed before using this feature. Configure its private vi
 
 Existing episodes are migrated additively with `seasonNumber` defaulting to Season 1 when unset; edit the season in Admin → Series & Episodes when needed. The website's normal startup migration adds the missing column automatically.
 
-To rebuild the Windows executable from source, run `Build-Windows-EXE.bat` on Windows (Go 1.27.4 is provisioned automatically by the build script; no system installation required). The executable must be rebuilt after replacing the embedded `launcher/payload` files with this v0.7.2 source.
+To rebuild the Windows executable from source, run `Build-Windows-EXE.bat` on Windows (Go 1.27.4 is provisioned automatically by the build script; no system installation required). The executable must be rebuilt after replacing the embedded `launcher/payload` files with this v0.7.3 source.
 
 ## Automatic updates
 

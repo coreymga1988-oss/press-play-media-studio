@@ -7,7 +7,7 @@ rem Local builds default to the version recorded in VERSION.
 if not defined PPA_APP_VERSION (
   if exist "VERSION" for /f "usebackq delims=" %%V in ("VERSION") do set "PPA_APP_VERSION=%%V"
 )
-if not defined PPA_APP_VERSION set "PPA_APP_VERSION=0.7.2"
+if not defined PPA_APP_VERSION set "PPA_APP_VERSION=0.7.3"
 echo Building PressPlayAnime Media Studio version %PPA_APP_VERSION%
 
 rem Use a project-local, pinned Go SDK. No machine-wide Go installation is needed.
