@@ -1,8 +1,12 @@
-# PressPlayAnime Media Studio v0.7.5 (Windows x64)
+# PressPlayAnime Media Studio v0.7.6 (Windows x64)
 
 A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
 
-## v0.7.5 Admin dashboard visual alignment
+## v0.7.6 Windows build icon path fix
+
+The PyInstaller WebView host now receives the application icon as an absolute path derived from the repository root. Previously, the relative `assets\logo.ico` argument was stored in a generated spec file under `build\pyinstaller\spec`, where PyInstaller resolved it as `build\pyinstaller\spec\assets\logo.ico` and failed. The build script now validates `assets\logo.ico` before packaging and passes its absolute path to both PyInstaller and the Go icon-resource generator. The GitHub Actions workflow also verifies that the icon asset is present in the checkout before starting the build.
+
+## v0.7.6 Admin dashboard visual alignment
 
 The Media Studio desktop shell now follows the attached PressPlayAnime streaming Admin and Business Portal dashboard patterns more closely: the compact rounded navigation card and grouped labels, dark dashboard surfaces, emerald active states and primary actions, lime highlights, muted text, and DM Sans / Bebas Neue / Orbitron typography. The Overview hero and tool panels use the same restrained card treatment as the site admin area. All navigation hooks and media workflows remain unchanged.
 

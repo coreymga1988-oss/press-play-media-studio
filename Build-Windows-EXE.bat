@@ -7,8 +7,18 @@ rem Local builds default to the version recorded in VERSION.
 if not defined PPA_APP_VERSION (
   if exist "VERSION" for /f "usebackq delims=" %%V in ("VERSION") do set "PPA_APP_VERSION=%%V"
 )
-if not defined PPA_APP_VERSION set "PPA_APP_VERSION=0.7.5"
+if not defined PPA_APP_VERSION set "PPA_APP_VERSION=0.7.6"
 echo Building PressPlayAnime Media Studio version %PPA_APP_VERSION%
+
+rem Resolve the application icon from the repository root. PyInstaller stores
+rem the --icon value in its generated spec file; relative values are then
+rem resolved against build\pyinstaller\spec, not the repository root.
+set "APP_ICON=%CD%\assets\logo.ico"
+if not exist "%APP_ICON%" (
+  echo ERROR: The application icon is missing: %APP_ICON%
+  echo Ensure assets\logo.ico is committed to the repository before building.
+  goto failed
+)
 
 rem Use a project-local, pinned Go SDK. No machine-wide Go installation is needed.
 set "GO_ROOT=%~dp0.build-tools\go1.27.4"
@@ -75,7 +85,7 @@ mkdir "build\pyinstaller"
 if errorlevel 1 goto failed
 
 echo Packaging the native Edge WebView2 host directly into launcher\payload (PyInstaller onedir)...
-%BUILD_PY% -m PyInstaller --noconfirm --clean --onedir --windowed --icon assets\logo.ico --name desktop_host --distpath launcher\payload --workpath build\pyinstaller\work --specpath build\pyinstaller\spec --collect-all webview --collect-all clr_loader --collect-all pythonnet --hidden-import=clr desktop_host.py
+%BUILD_PY% -m PyInstaller --noconfirm --clean --onedir --windowed --icon "%APP_ICON%" --name desktop_host --distpath launcher\payload --workpath build\pyinstaller\work --specpath build\pyinstaller\spec --collect-all webview --collect-all clr_loader --collect-all pythonnet --hidden-import=clr desktop_host.py
 if errorlevel 1 goto failed
 
 set "HOST_DIST=launcher\payload\desktop_host"
@@ -99,7 +109,7 @@ if not exist "launcher\payload\windows_picker.py" (
 
 echo Verified PyInstaller runtime: %HOST_DIST%\_internal\python313.dll
 echo Generating the Windows executable icon resource...
-%BUILD_PY% scripts\Build-Windows-Icon.py --ico assets\logo.ico --output launcher\appicon_windows_amd64.syso
+%BUILD_PY% scripts\Build-Windows-Icon.py --ico "%APP_ICON%" --output launcher\appicon_windows_amd64.syso
 if errorlevel 1 goto failed
 
 echo Building the Go bootstrapper with the complete PyInstaller WebView host and PressPlayAnime icon embedded...

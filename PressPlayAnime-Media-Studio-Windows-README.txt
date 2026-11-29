@@ -1,4 +1,4 @@
-PRESSPLAYANIME MEDIA STUDIO - WINDOWS X64 v0.7.5
+PRESSPLAYANIME MEDIA STUDIO - WINDOWS X64 v0.7.6
 
 INSTALL / START
 1. Extract the complete release ZIP to a folder you control.

@@ -1,6 +1,6 @@
-# Applying PressPlayAnime Media Studio v0.7.5
+# Applying PressPlayAnime Media Studio v0.7.6
 
-This is a complete source overlay containing the v0.7.3 native Windows picker import-path repair, the v0.7.4 supplied application icon, and the v0.7.5 styling alignment with the PressPlayAnime Admin and Business Portal dashboards.
+This is a complete source overlay containing the v0.7.3 native Windows picker import-path repair, the v0.7.4 supplied application icon, the v0.7.5 styling alignment with the PressPlayAnime Admin and Business Portal dashboards, and the v0.7.6 PyInstaller icon-path repair.
 
 ## Apply the update
 
@@ -11,8 +11,10 @@ This is a complete source overlay containing the v0.7.3 native Windows picker im
 5. Run `Build-Windows-EXE.bat` on Windows to rebuild the PyInstaller WebView host and the Go launcher.
 6. Launch the newly built `PressPlayAnimeMediaStudio.exe`. The previously installed executable is not changed until you replace it with the rebuilt one.
 
-## What changed in v0.7.5
+## What changed in v0.7.6
 
+- Fixed the PyInstaller `FileNotFoundError` for `build\pyinstaller\spec\assets\logo.ico` by passing the repository-root icon as an absolute path. The same path is used to generate the Go launcher icon.
+- Added an explicit missing-icon check in the local build script and an icon preflight check in GitHub Actions.
 - Desktop UI styling now follows the actual admin dashboard design tokens and component treatment found in the attached PressPlayAnime source: near-black surfaces, emerald green active and primary states, lime accent highlights, subtle green borders, and DM Sans / Bebas Neue / Orbitron typography.
 - The sidebar is now a compact rounded dashboard navigation card with Workspace, Delivery, and System section labels, following the site's grouped admin navigation.
 - Overview hero, cards, buttons, form controls, badges, and notices were tuned to the site's `neon-card` and dashboard style.

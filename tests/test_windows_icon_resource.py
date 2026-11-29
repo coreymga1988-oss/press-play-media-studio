@@ -50,7 +50,10 @@ def test_runtime_web_payload_has_logo_and_matching_styles():
 
 def test_windows_build_embeds_icon_in_both_desktop_executables():
     build = (ROOT / 'Build-Windows-EXE.bat').read_text(encoding='utf-8')
-    assert '--icon assets\\logo.ico' in build
+    assert 'set \"APP_ICON=%CD%\\assets\\logo.ico\"' in build
+    assert 'if not exist \"%APP_ICON%\"' in build
+    assert '--icon \"%APP_ICON%\"' in build
+    assert 'Build-Windows-Icon.py --ico \"%APP_ICON%\"' in build
     assert 'Build-Windows-Icon.py' in build
     assert 'build -trimpath' in build and '-o ..\\PressPlayAnimeMediaStudio.exe .' in build
     assert (ROOT / 'launcher' / 'go.mod').exists()
