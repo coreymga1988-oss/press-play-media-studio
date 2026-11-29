@@ -33,16 +33,10 @@ jobs:
           }
           $updateConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath 'launcher/update-config.json' -Encoding ascii
 
-          # Keep the version visible in the native UI in sync with the executable tag.
-          foreach ($file in @('web/index.html', 'launcher/payload/web/index.html')) {
-            if (Test-Path -LiteralPath $file) {
-              $content = Get-Content -LiteralPath $file -Raw
-              $content = [regex]::Replace($content, 'Version\s+\d+\.\d+\.\d+', "Version $version")
-              $cacheReplacement = '${1}' + $version
-              $content = [regex]::Replace($content, '(\?v=)\d+\.\d+\.\d+', $cacheReplacement)
-              Set-Content -LiteralPath $file -Value $content -Encoding utf8 -NoNewline
-            }
-          }
+          # Keep source fallback metadata aligned with the tag. The launcher also
+          # injects this exact tag into FastAPI at runtime via PPA_APP_VERSION.
+          Set-Content -LiteralPath 'VERSION' -Value $version -Encoding ascii -NoNewline
+          Set-Content -LiteralPath 'launcher/payload/VERSION' -Value $version -Encoding ascii -NoNewline
 
       - name: Install Python 3.13 x64
         uses: actions/setup-python@v7

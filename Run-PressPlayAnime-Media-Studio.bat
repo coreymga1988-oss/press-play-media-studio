@@ -14,6 +14,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+if exist "VERSION" for /f "usebackq delims=" %%V in ("VERSION") do set "PPA_APP_VERSION=%%V"
 if not exist ".venv\Scripts\python.exe" (
   echo Creating the local application environment...
   py -3.13 -m venv .venv

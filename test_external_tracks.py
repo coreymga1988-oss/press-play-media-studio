@@ -20,10 +20,12 @@ class ExternalTrackTests(unittest.TestCase):
         self.assertIn('"-ExternalSubtitleMetadataPath"', self.app)
 
     def test_native_multi_select_filters_exist(self):
+        picker = (ROOT / "windows_picker.py").read_text(encoding="utf-8")
         self.assertIn("def _native_multi_file_dialog", self.app)
-        self.assertIn("0x00000200", self.app)  # OFN_ALLOWMULTISELECT
-        self.assertIn("*.m4a;*.aac;*.mp3;*.wav;*.flac;*.ogg;*.opus", self.app)
-        self.assertIn("*.srt;*.ass;*.ssa;*.vtt", self.app)
+        self.assertIn("_FOS_ALLOWMULTISELECT", picker)
+        self.assertIn("*.m4a", picker)
+        self.assertIn("*.srt", picker)
+        self.assertIn("select_files(kind", picker)
         self.assertIn('@app.get("/api/browse/tracks")', self.app)
 
     def test_ui_exposes_external_track_controls_and_editable_metadata(self):
@@ -31,8 +33,8 @@ class ExternalTrackTests(unittest.TestCase):
         self.assertIn('id="addExternalSubtitles"', self.html)
         self.assertIn('id="externalAudioTracks"', self.html)
         self.assertIn('id="externalSubtitleTracks"', self.html)
-        self.assertIn("browseTrackFiles('audio')", self.js)
-        self.assertIn("browseTrackFiles('subtitle')", self.js)
+        self.assertIn("browseTrackFiles('audio',", self.js)
+        self.assertIn("browseTrackFiles('subtitle',", self.js)
         self.assertIn("external_audio_tracks: tracks.externalAudio", self.js)
         self.assertIn("external_subtitle_tracks: tracks.externalSubtitles", self.js)
 
@@ -74,7 +76,7 @@ class ExternalTrackTests(unittest.TestCase):
         self.assertIn("Set a valid language code for embedded audio track", self.app)
         self.assertIn("Set a valid language code for external {kind} track", self.app)
         self.assertIn("$a.Language -eq 'und'", self.ps)
-        self.assertIn("APP_VERSION = \"0.6.9\"", self.app)
+        self.assertIn("APP_VERSION = _load_app_version()", self.app)
 
     def test_ui_rejects_undefined_language_before_encode_request(self):
         self.assertIn("['und', 'unknown', 'n/a'].includes(code)", self.js)

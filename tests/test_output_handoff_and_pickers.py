@@ -52,7 +52,7 @@ class NativePickerTests(unittest.TestCase):
         with patch.object(app, "_native_dialog", return_value=r"C:\Media\Output") as dialog:
             result = app.browse("folder")
         self.assertEqual(result["path"], r"C:\Media\Output")
-        dialog.assert_called_once_with("folder")
+        dialog.assert_called_once_with("folder", None)
 
     def test_parallel_picker_request_is_rejected_instead_of_opening_another_window(self):
         self.assertTrue(app.NATIVE_PICKER_LOCK.acquire(blocking=False))
@@ -80,16 +80,16 @@ class NativePickerTests(unittest.TestCase):
         js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertEqual(js.count("bindBrowse('browseB2Source'"), 1)
         self.assertNotIn("$('browseB2Source').addEventListener", js)
-        self.assertIn("bindBrowse('browseB2Source', 'folder', 'b2Source', () => invalidateB2Preview())", js)
+        self.assertIn("bindBrowse('browseB2Source', 'folder', 'b2Source', () => invalidateB2Preview(), () =>", js)
 
     def test_all_frontend_picker_calls_use_the_single_flight_guard(self):
         js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn("let nativePickerBusy = false", js)
         self.assertIn("if (nativePickerBusy)", js)
         self.assertIn("A file or folder selection window is already opening", js)
-        self.assertIn("pickerApi(`/api/browse?kind=", js)
-        self.assertIn("await withNativePicker(button, async () => {\n          const path = await browse('executable')", js)
-        self.assertIn("withNativePicker(event.currentTarget, async () => {\n      const paths = (await browseTrackFiles('audio')).filter(path => typeof path === 'string' && path.trim())", js)
+        self.assertIn("pickerApi(`/api/browse?${pickerQuery(kind, initialPath)}`)", js)
+        self.assertIn("await withNativePicker(button, async () => {\n          const initialPath = initialPathProvider ? initialPathProvider() : $(targetId).value.trim();\n          const path = await browse(kind, initialPath)", js)
+        self.assertIn("withNativePicker(event.currentTarget, async () => {\n      const paths = (await browseTrackFiles('audio',", js)
 
 
 if __name__ == "__main__":

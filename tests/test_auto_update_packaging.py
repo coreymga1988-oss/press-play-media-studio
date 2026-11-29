@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = (ROOT / "launcher" / "launcher.go").read_text(encoding="utf-8")
 HELPER = (ROOT / "scripts" / "Apply-Desktop-Update.ps1").read_text(encoding="utf-8-sig")
 WORKFLOW = (ROOT / ".github" / "workflows" / "release-windows.yml").read_text(encoding="utf-8")
+APP = (ROOT / "app.py").read_text(encoding="utf-8")
+JS = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+HTML = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
 
 def test_auto_update_defaults_off_until_github_release_workflow_configures_repo():
@@ -32,20 +36,77 @@ def test_launcher_requires_github_sha256_digest_and_verifies_download():
     assert "io.LimitReader" in LAUNCHER
 
 
-def test_updater_stages_beside_exe_and_waits_for_parent_to_exit_before_swap():
+def test_every_startup_checks_before_starting_the_fastapi_main_app():
+    setup = LAUNCHER.split("func setupAndLaunch", 1)[1].split("func main", 1)[0]
+    assert "checkAndStageDesktopUpdate(dataDir, true)" in setup
+    assert setup.index("checkAndStageDesktopUpdate(dataDir, true)") < setup.index("startMediaStudio(dataDir, pythonDir, statusURL)")
+    assert "return true, nil" in setup
+    assert "The currently installed app will open normally" in setup
+
+
+def test_startup_and_manual_update_status_include_live_download_progress():
+    assert '"/update/status"' in LAUNCHER
+    assert '"/update/check"' in LAUNCHER
+    assert "onProgress func(downloaded, total int64)" in LAUNCHER
+    assert "setDesktopUpdateState(\"downloading\"" in LAUNCHER
+    assert "formatBytes(downloaded)" in LAUNCHER
+    assert '@app.get("/api/desktop-update")' in APP
+    assert '@app.post("/api/desktop-update/check")' in APP
+    assert "refreshDesktopUpdateStatus(true)" in JS
+    assert 'id="desktopUpdateProgressTrack"' in HTML
+    assert 'id="checkDesktopUpdates"' in HTML
+
+
+def test_verified_update_is_staged_next_to_exe_then_installer_replaces_and_relaunches():
     assert "os.CreateTemp(exeDir" in LAUNCHER
     assert '"-ParentProcessId"' in LAUNCHER
-    assert "while (Get-Process -Id $ParentProcessId" in HELPER
+    assert "pending-update.json" in LAUNCHER
+    assert "Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue" in HELPER
+    assert "Get-FileHash -LiteralPath $staged -Algorithm SHA256" in HELPER
     assert "Move-Item -LiteralPath $target -Destination $backup" in HELPER
     assert "Move-Item -LiteralPath $staged -Destination $target" in HELPER
+    assert "Start-Process -FilePath $target -WorkingDirectory $targetDirectory" in HELPER
     assert "Restored the previous executable" in HELPER
 
 
-def test_pending_update_can_resume_after_shutdown_or_forced_exit():
-    assert "pending-update.json" in LAUNCHER
-    assert "applyPendingDesktopUpdate(dataDir)" in LAUNCHER
-    assert "-RestartAfterUpdate" in LAUNCHER
-    assert "RestartAfterUpdate" in HELPER
+def test_installer_has_visible_native_progress_window_for_swap_and_relaunch():
+    assert "System.Windows.Forms.Form" in HELPER
+    assert "System.Windows.Forms.ProgressBar" in HELPER
+    assert "Application]::Run($form)" in HELPER
+    for step in ("Waiting for PressPlayAnime to close", "Verifying the downloaded application", "Backing up the current version", "Installing the new version", "Update installed — restarting"):
+        assert step in HELPER
+
+
+def test_installer_releases_and_disposes_update_mutex_before_relaunch():
+    # The new launcher checks OpenMutex at startup. Leaving the handle open
+    # during Start-Process makes the replacement launcher think installation
+    # is still active and exit immediately.
+    assert "function Close-UpdateMutex" in HELPER
+    assert "$script:updateMutex.Dispose()" in HELPER
+    launches = re.findall(
+        r"Close-UpdateMutex\s*;?\s*Start-Process -FilePath \$target",
+        HELPER,
+    )
+    assert len(launches) == 3
+    assert "Local\\PressPlayAnimeMediaStudio_Update" in LAUNCHER
+
+
+def test_manual_updates_do_not_replace_the_running_executable():
+    manual = LAUNCHER.split("func startManualDesktopUpdateCheck", 1)[1].split("func startPendingDesktopUpdateAfterShutdown", 1)[0]
+    shutdown = LAUNCHER.split("func startPendingDesktopUpdateAfterShutdown", 1)[1].split("func setupAndLaunch", 1)[0]
+    assert "checkAndStageDesktopUpdate(dataDir, false)" in manual
+    assert "startDesktopUpdateHelper" not in manual
+    assert "startDesktopUpdateHelper(dataDir, pending.StagedPath" in shutdown
+    assert "startPendingDesktopUpdateAfterShutdown(dataDir)" in LAUNCHER
+    assert "installed safely when the app closes" in HTML
+
+
+def test_picker_is_embedded_and_checked_before_backend_startup():
+    assert "//go:embed all:payload" in LAUNCHER
+    assert "windows_picker.py" in LAUNCHER
+    assert (ROOT / "launcher" / "payload" / "windows_picker.py").is_file()
+    assert (ROOT / "windows_picker.py").read_bytes() == (ROOT / "launcher" / "payload" / "windows_picker.py").read_bytes()
+    assert "from windows_picker import PickerError, select_path" in APP
 
 
 def test_release_workflow_injects_repository_and_publishes_expected_asset():
@@ -58,9 +119,11 @@ def test_release_workflow_injects_repository_and_publishes_expected_asset():
     assert "actions/setup-python@v7" in WORKFLOW
 
 
-def test_build_injects_release_version_and_does_not_pause_in_ci():
+def test_build_injects_release_version_and_checks_picker_payload():
     build = (ROOT / "Build-Windows-EXE.bat").read_text(encoding="utf-8")
     assert "-X main.appVersion=%PPA_APP_VERSION%" in build
+    assert 'copy /y VERSION "launcher\\payload\\VERSION"' in build
+    assert 'launcher\\payload\\windows_picker.py' in build
     assert "if not defined CI pause" in build
 
 

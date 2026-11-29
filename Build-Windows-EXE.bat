@@ -7,7 +7,7 @@ rem Local builds default to the version recorded in VERSION.
 if not defined PPA_APP_VERSION (
   if exist "VERSION" for /f "usebackq delims=" %%V in ("VERSION") do set "PPA_APP_VERSION=%%V"
 )
-if not defined PPA_APP_VERSION set "PPA_APP_VERSION=0.6.9"
+if not defined PPA_APP_VERSION set "PPA_APP_VERSION=0.7.2"
 echo Building PressPlayAnime Media Studio version %PPA_APP_VERSION%
 
 rem Use a project-local, pinned Go SDK. No machine-wide Go installation is needed.
@@ -87,6 +87,13 @@ if not exist "%HOST_DIST%\desktop_host.exe" (
 if not exist "%HOST_DIST%\_internal\python313.dll" (
   echo ERROR: PyInstaller did not produce the expected _internal\python313.dll runtime.
   echo The Go launcher requires this file and all other files under _internal.
+  goto failed
+)
+copy /y VERSION "launcher\payload\VERSION" >nul
+if errorlevel 1 goto failed
+if not exist "launcher\payload\windows_picker.py" (
+  echo ERROR: The unified Windows Explorer picker module is missing from launcher\payload.
+  echo Expected file: launcher\payload\windows_picker.py
   goto failed
 )
 

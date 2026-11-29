@@ -1,35 +1,36 @@
 # Automatic desktop updates through GitHub Releases
 
-PressPlayAnime Media Studio can check its public GitHub repository for stable Windows releases while the application is running. It checks on launch and then no more often than the configured interval (default: one hour). When a newer release is found, the launcher downloads the Windows executable in the background, verifies the SHA-256 digest published in GitHub's release-asset metadata, and stages the file beside the current executable.
+Updater-enabled Windows releases check the latest published stable GitHub Release **on every startup, before the main Media Studio interface opens**. The native startup window shows the update check and download progress. If a newer semantic version is available, the launcher downloads the expected Windows executable and verifies both its byte count and the SHA-256 digest supplied by GitHub before allowing installation.
 
-Windows does not allow the running executable to be safely replaced while it is in use. A small PowerShell helper therefore waits until the PressPlayAnime launcher exits, swaps the verified executable in the same folder, keeps a `.previous` rollback copy, and leaves the new version ready for the next launch. If Windows shuts down before replacement finishes, the next launch resumes the staged update safely. Encoding, upload, and other active work are not interrupted. The update is downloaded while the app is open and applied after the user closes it; it is not a hot patch of a running process.
+The Settings page also includes **Check for updates**. A manual check displays its progress inside the app. When a newer version has been downloaded, it is staged beside the installed executable. The app is not closed automatically: finish any active work, then close Media Studio when ready. The standalone Windows installer window shows progress while it rechecks the hash, backs up the existing executable, installs the new file, and relaunches Media Studio. A `.previous` backup is retained for rollback if the swap fails. If Windows interrupts the handoff, the next launch resumes a valid pending update.
+
+Windows does not allow a running executable to replace itself safely. The separate PowerShell helper therefore performs the file swap after the launcher exits. The application never attempts to hot-patch a running process.
 
 ## One-time update bootstrap
 
-The already-installed v0.6.9 executable was built before the updater existed, so it cannot update itself. After the source is pushed to a public GitHub repository, publish the first updater-enabled release (for example, `v0.7.0`) and install that release manually once. That first updater-enabled executable will then check for and install later stable tagged releases automatically.
+The currently installed v0.6.9 executable predates this updater and cannot update itself. Install the first updater-enabled release (v0.7.2 or later) manually once. Later updater-enabled releases can then be checked and installed by the launcher.
 
 ## Publishing a release
 
-The included `.github/workflows/release-windows.yml` workflow builds and publishes the Windows application whenever a semantic-version Git tag is pushed. It injects the repository name into `launcher/update-config.json` at build time, so the released executable knows which public repository to check.
+The included `.github/workflows/release-windows.yml` workflow builds and publishes the Windows application whenever a semantic-version Git tag is pushed. It injects the GitHub repository name into `launcher/update-config.json` at build time and sets the app version from the tag.
 
-Example release flow after pushing the project to a **public** GitHub repository:
+For the first release from this source, after committing and pushing the source to a **public** GitHub repository, create and push the matching tag:
 
-```powershell
-git tag v0.7.0
-git push origin v0.7.0
+```text
+git tag v0.7.2
+git push origin v0.7.2
 ```
 
-GitHub Actions will build `PressPlayAnimeMediaStudio.exe` on Windows and attach it (plus a human-readable `.sha256` sidecar) to the published release. The updater consumes the exact `PressPlayAnimeMediaStudio.exe` asset name. Publish future versions using higher `X.Y.Z` tags such as `v0.7.1` or `v0.8.0`; do not reuse a previously published version number.
+GitHub Actions builds `PressPlayAnimeMediaStudio.exe` on Windows and attaches it (plus a `.sha256` sidecar) to the published release. The updater consumes the exact `PressPlayAnimeMediaStudio.exe` asset name. Future releases must use higher `X.Y.Z` versions, such as `v0.7.3` or `v0.8.0`; do not reuse an already published version number.
 
-The `GET /repos/{owner}/{repo}/releases/latest` endpoint is used, so draft and prerelease releases are not installed. GitHub's asset metadata must include a valid `sha256:` digest; an asset without that digest is rejected rather than installed without verification.
+The updater calls GitHub's `GET /repos/{owner}/{repo}/releases/latest` endpoint, so draft and prerelease releases are not installed. The asset must include GitHub's SHA-256 digest metadata. The updater rejects an asset without a valid SHA-256 digest rather than installing it without verification.
 
 ## Requirements and limitations
 
-- The GitHub repository must be public. A private-repository access token must never be embedded in a distributed desktop executable.
-- The release must be a normal published stable GitHub Release, not just a commit pushed to the default branch.
-- The asset must be named exactly `PressPlayAnimeMediaStudio.exe` and target Windows x64.
-- The executable's folder must be writable by the current Windows user. If the app is in a protected folder such as `Program Files`, automatic replacement is skipped; use a user-writable installation folder or a signed installer/updater with elevation.
-- Users need an internet connection for update checks and downloads. GitHub API/network failures do not prevent the existing application from starting.
-- Updates are staged in the background and installed after the application closes. Users reopen the app normally to run the new release.
-
-For a local developer build, `launcher/update-config.json` is intentionally disabled. The GitHub release workflow enables it automatically for the repository that receives the tag. If you want local builds to use updates too, set `enabled` to `true` and fill `repository` with `OWNER/REPOSITORY` before building.
+- The repository must be public for the built-in unauthenticated GitHub release check and asset download. Do not embed a personal access token or other private credential in the distributed EXE. A private repository needs a separate authenticated update service or an explicitly designed sign-in flow.
+- A release must be a published stable GitHub Release, not just a commit pushed to the default branch.
+- The release asset must be named exactly `PressPlayAnimeMediaStudio.exe` and target Windows x64.
+- The installation folder must be writable by the current Windows user. Automatic replacement may fail in protected locations such as `Program Files`; use a user-writable folder or a properly signed/elevated installer for protected locations.
+- Internet access is needed for release checks and downloads. A network or GitHub error does not block normal startup; the installed version opens and the failure is visible in Settings.
+- Manual updates are staged without closing the app. Installation begins when the user closes it. Wait for active encoding/upload work to finish before closing if you do not want that work cancelled.
+- Local developer builds have updater checks disabled in `launcher/update-config.json`. The GitHub release workflow enables them and configures the repository automatically.

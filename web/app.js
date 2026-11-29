@@ -124,13 +124,18 @@
       throw error;
     } finally { clearTimeout(timer); }
   }
-  async function browse(kind) {
-    const result = await pickerApi(`/api/browse?kind=${encodeURIComponent(kind)}`);
+  function pickerQuery(kind, initialPath = '') {
+    const params = new URLSearchParams({ kind });
+    if (typeof initialPath === 'string' && initialPath.trim()) params.set('initial_path', initialPath.trim());
+    return params.toString();
+  }
+  async function browse(kind, initialPath = '') {
+    const result = await pickerApi(`/api/browse?${pickerQuery(kind, initialPath)}`);
     if (typeof result?.path !== 'string') throw new Error('The Windows picker returned an invalid folder/file path. Please try Browse again.');
     return result.path;
   }
-  async function browseTrackFiles(kind) {
-    const result = await pickerApi(`/api/browse/tracks?kind=${encodeURIComponent(kind)}`);
+  async function browseTrackFiles(kind, initialPath = '') {
+    const result = await pickerApi(`/api/browse/tracks?${pickerQuery(kind, initialPath)}`);
     if (!Array.isArray(result?.paths)) throw new Error('The Windows file picker returned an invalid selection. Please try Browse again.');
     return result.paths.filter(path => typeof path === 'string' && path.trim());
   }
@@ -183,12 +188,13 @@
   $('inputFile').addEventListener('change', () => updateInputSource($('inputFile').value));
   $('inputFile').addEventListener('input', () => updateInputSource($('inputFile').value));
 
-  function bindBrowse(buttonId, kind, targetId, afterSelect = null) {
+  function bindBrowse(buttonId, kind, targetId, afterSelect = null, initialPathProvider = null) {
     const button = $(buttonId);
     button.addEventListener('click', async () => {
       try {
         await withNativePicker(button, async () => {
-          const path = await browse(kind);
+          const initialPath = initialPathProvider ? initialPathProvider() : $(targetId).value.trim();
+          const path = await browse(kind, initialPath);
           if (path) {
             $(targetId).value = path;
             if (afterSelect) afterSelect(path);
@@ -197,6 +203,67 @@
       } catch (err) { toast(err.message, true); }
     });
   }
+  let desktopUpdatePollTimer = null;
+  function renderDesktopUpdateStatus(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const status = String(snapshot.status || 'idle');
+    const progress = Math.max(0, Math.min(100, Number(snapshot.progress) || 0));
+    const detail = String(snapshot.detail || 'The app checks for updates before opening.');
+    const version = String(snapshot.current_version || 'local build');
+    $('desktopUpdateVersion').textContent = `Installed version ${version}${snapshot.available_version ? ` · latest ${snapshot.available_version}` : ''}`;
+    $('desktopUpdateMessage').textContent = status === 'ready'
+      ? `Version ${snapshot.available_version || 'new'} is ready to install. Close the app to finish.`
+      : status === 'current'
+        ? `You're up to date${snapshot.available_version ? ` · latest ${snapshot.available_version}` : ''}.`
+        : status === 'failed'
+          ? `Update check failed. ${snapshot.error || detail}`
+          : status === 'disabled'
+            ? 'Automatic updates are not configured for this build.'
+            : status === 'unavailable'
+              ? 'Update controls are available in the packaged Windows desktop app.'
+              : detail;
+    $('desktopUpdateDetail').textContent = detail;
+    $('desktopUpdateProgressBar').style.width = `${progress}%`;
+    $('desktopUpdateProgressText').textContent = `${progress}%`;
+    $('desktopUpdateProgressTrack').setAttribute('aria-valuenow', String(progress));
+    $('desktopUpdateDot').className = `update-status-dot ${status}`;
+    $('checkDesktopUpdates').disabled = ['checking', 'downloading', 'verifying', 'ready', 'disabled', 'unavailable'].includes(status);
+    $('checkDesktopUpdates').textContent = status === 'ready' ? 'Update ready' : (['checking', 'downloading', 'verifying'].includes(status) ? 'Checking…' : 'Check for updates');
+  }
+  async function refreshDesktopUpdateStatus(continuePolling = true) {
+    try {
+      const snapshot = await api('/api/desktop-update');
+      renderDesktopUpdateStatus(snapshot);
+      if (continuePolling && ['checking', 'downloading', 'verifying'].includes(snapshot.status)) {
+        clearTimeout(desktopUpdatePollTimer);
+        desktopUpdatePollTimer = setTimeout(() => refreshDesktopUpdateStatus(true), 650);
+      } else {
+        clearTimeout(desktopUpdatePollTimer);
+        desktopUpdatePollTimer = null;
+      }
+      return snapshot;
+    } catch (error) {
+      $('desktopUpdateMessage').textContent = error.message;
+      $('desktopUpdateDot').className = 'update-status-dot failed';
+      $('checkDesktopUpdates').disabled = false;
+      return null;
+    }
+  }
+  $('checkDesktopUpdates').addEventListener('click', async () => {
+    const button = $('checkDesktopUpdates');
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    try {
+      await api('/api/desktop-update/check', { method: 'POST', body: '{}' });
+      await refreshDesktopUpdateStatus(true);
+    } catch (error) {
+      toast(error.message, true);
+      button.disabled = false;
+      button.textContent = 'Check for updates';
+      await refreshDesktopUpdateStatus(false);
+    }
+  });
+
   async function loadSettings() {
     state.settings = await api('/api/settings');
     $('workRoot').value = state.settings.work_root || '';
@@ -238,7 +305,7 @@
   });
   $('browseInstallRoot').addEventListener('click', async (event) => {
     const button = event.currentTarget;
-    try { await withNativePicker(button, async () => { const path = await browse('folder'); if (path) $('installRoot').value = path; }); }
+    try { await withNativePicker(button, async () => { const path = await browse('folder', $('installRoot').value.trim()); if (path) $('installRoot').value = path; }); }
     catch (err) { toast(err.message, true); }
   });
   bindBrowse('browseInput', 'video', 'inputFile', (path) => updateInputSource(path));
@@ -246,7 +313,7 @@
   bindBrowse('browseOutput', 'folder', 'outputRoot');
   bindBrowse('browseSettingsWork', 'folder', 'settingsWorkRoot');
   bindBrowse('browseSettingsOutput', 'folder', 'settingsOutputRoot');
-  bindBrowse('browseB2Source', 'folder', 'b2Source', () => invalidateB2Preview());
+  bindBrowse('browseB2Source', 'folder', 'b2Source', () => invalidateB2Preview(), () => $('b2Source').value.trim() || $('outputRoot').value.trim() || $('inputFile').value.trim());
 
   async function refreshDependencies() {
     $('dependencyList').innerHTML = '<div class="loading-row">Checking configured executable paths…</div>';
@@ -281,7 +348,7 @@
     container.querySelectorAll('[data-dep-browse]').forEach(button => button.addEventListener('click', async () => {
       try {
         await withNativePicker(button, async () => {
-          const path = await browse('executable');
+          const path = await browse('executable', currentSettingsFromForm()[settingKeys[button.dataset.depBrowse]] || '');
           if (path) {
             const dep = button.dataset.depBrowse;
             const values = currentSettingsFromForm();
@@ -363,7 +430,7 @@
   }
   $('addExternalAudio').addEventListener('click', async (event) => {
     try { await withNativePicker(event.currentTarget, async () => {
-      const paths = (await browseTrackFiles('audio')).filter(path => typeof path === 'string' && path.trim());
+      const paths = (await browseTrackFiles('audio', $('b2Source').value.trim() || $('outputRoot').value.trim() || $('inputFile').value.trim())).filter(path => typeof path === 'string' && path.trim());
       const known = new Set(state.externalAudioTracks.map(x => x.path.toLowerCase()));
       for (const path of paths) if (!known.has(path.toLowerCase())) {
         state.externalAudioTracks.push({ path, name: fileStem(path), language: '' }); known.add(path.toLowerCase());
@@ -374,7 +441,7 @@
   });
   $('addExternalSubtitles').addEventListener('click', async (event) => {
     try { await withNativePicker(event.currentTarget, async () => {
-      const paths = (await browseTrackFiles('subtitle')).filter(path => typeof path === 'string' && path.trim());
+      const paths = (await browseTrackFiles('subtitle', $('b2Source').value.trim() || $('outputRoot').value.trim() || $('inputFile').value.trim())).filter(path => typeof path === 'string' && path.trim());
       const known = new Set(state.externalSubtitleTracks.map(x => x.path.toLowerCase()));
       for (const path of paths) if (!known.has(path.toLowerCase())) {
         state.externalSubtitleTracks.push({ path, name: fileStem(path), language: '' }); known.add(path.toLowerCase());
@@ -1030,6 +1097,7 @@
   (async function init() {
     try {
       await loadSettings();
+      await refreshDesktopUpdateStatus(true);
       await refreshDependencies();
       if (state.settings.work_root) $('settingsWorkRoot').value = state.settings.work_root;
       if (state.settings.output_root) $('settingsOutputRoot').value = state.settings.output_root;

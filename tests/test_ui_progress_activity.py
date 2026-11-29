@@ -45,9 +45,10 @@ class UiProgressActivityTests(unittest.TestCase):
     def test_frontend_cache_buster_matches_release_version(self):
         html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
         app_source = (ROOT / "app.py").read_text(encoding="utf-8")
-        self.assertIn("Version 0.6.9", html)
-        self.assertIn("app.js?v=0.6.9", html)
-        self.assertIn('APP_VERSION = "0.6.9"', app_source)
+        self.assertIn("Version __APP_VERSION__", html)
+        self.assertIn("app.js?v=__APP_VERSION__", html)
+        self.assertIn('page = page.replace("__APP_VERSION__", APP_VERSION)', app_source)
+        self.assertIn('APP_VERSION = _load_app_version()', app_source)
 
 if __name__ == "__main__":
     unittest.main()

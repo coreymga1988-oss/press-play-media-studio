@@ -14,21 +14,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class NativeWindowsDialogTests(unittest.TestCase):
-    def test_folder_and_single_file_dialogs_use_v062_win32_apis(self):
+    def test_folder_and_file_modes_share_windows_common_item_dialog(self):
         source = (ROOT / "app.py").read_text(encoding="utf-8")
-        self.assertIn("SHBrowseForFolderW", source)
-        self.assertIn("SHGetPathFromIDListW", source)
-        self.assertIn("GetOpenFileNameW", source)
+        picker = (ROOT / "windows_picker.py").read_text(encoding="utf-8")
+        self.assertIn("from windows_picker import PickerError, select_path", source)
+        self.assertIn("_CLSID_FILE_OPEN_DIALOG", picker)
+        self.assertIn("CoCreateInstance(", picker)
+        self.assertNotIn("SHBrowseForFolderW", source)
+        self.assertNotIn("GetOpenFileNameW", source)
         self.assertNotIn("def _powershell_picker", source)
         self.assertNotIn("NativePicker.ps1", source)
 
-    def test_external_tracks_use_native_multiselect_dialog(self):
-        source = (ROOT / "app.py").read_text(encoding="utf-8")
-        self.assertIn("OFN_ALLOWMULTISELECT", source)
-        self.assertIn("0x00000200", source)
-        self.assertIn("Choose external audio track(s)", source)
-        self.assertIn("Choose external subtitle file(s)", source)
-        self.assertIn("GetOpenFileNameW", source)
+    def test_external_tracks_use_common_item_dialog_multiselect(self):
+        picker = (ROOT / "windows_picker.py").read_text(encoding="utf-8")
+        self.assertIn("_FOS_ALLOWMULTISELECT", picker)
+        self.assertIn('"Choose external audio track(s)"', picker)
+        self.assertIn('"Choose external subtitle file(s)"', picker)
+        self.assertIn("select_files", picker)
 
     def test_picker_routes_are_unique_and_logger_is_not_an_api_route(self):
         browse_routes = [route for route in app.app.routes if getattr(route, "path", None) == "/api/browse"]
@@ -44,7 +46,7 @@ class NativeWindowsDialogTests(unittest.TestCase):
             result = app.browse("folder")
         self.assertEqual(result, {"path": r"C:\Media\Output"})
         self.assertIsInstance(result["path"], str)
-        dialog.assert_called_once_with("folder")
+        dialog.assert_called_once_with("folder", None)
 
     def test_video_picker_route_returns_primitive_path(self):
         with patch.object(app, "_native_dialog", return_value=r"C:\Media\episode.mkv"):
@@ -58,7 +60,7 @@ class NativeWindowsDialogTests(unittest.TestCase):
             result = app.browse_tracks("audio")
         self.assertEqual(result, {"paths": expected})
         self.assertTrue(all(isinstance(path, str) for path in result["paths"]))
-        dialog.assert_called_once_with("audio")
+        dialog.assert_called_once_with("audio", None)
 
     def test_picker_lock_is_released_after_failure_and_then_reusable(self):
         with patch.object(app, "_native_dialog", side_effect=HTTPException(500, "test failure")):
@@ -112,7 +114,7 @@ class NativeWindowsDialogTests(unittest.TestCase):
         self.assertIn("PressPlayAnimeMediaStudio_Launcher", launcher)
         self.assertIn("PPA_ENFORCE_SINGLE_INSTANCE=1", launcher)
         self.assertIn("health.InstanceID == instanceID", launcher)
-        self.assertIn('health.Version == "0.6.9"', launcher)
+        self.assertIn("health.Version == appVersion", launcher)
 
     def test_python_backend_has_its_own_mutex_guard(self):
         source = (ROOT / "app.py").read_text(encoding="utf-8")

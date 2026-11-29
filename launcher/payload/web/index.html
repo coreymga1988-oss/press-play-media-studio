@@ -6,8 +6,8 @@
   <meta name="local-app-token" content="__LOCAL_APP_TOKEN__">
   <meta name="color-scheme" content="dark">
   <title>PressPlayAnime Media Studio</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.6.9">
-  <script src="/static/app.js?v=0.6.9" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=__APP_VERSION__">
+  <script src="/static/app.js?v=__APP_VERSION__" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -26,7 +26,7 @@
       <div class="sidebar-bottom">
         <div class="side-note"><span class="tiny-dot"></span> Files stay on your computer until you upload them.</div>
         <button class="nav-item quit" id="exitApp"><span class="nav-icon">↗</span> Close application</button>
-        <div class="version">Version 0.6.9 · Windows</div>
+        <div class="version">Version __APP_VERSION__ · Windows</div>
       </div>
     </aside>
 
@@ -143,6 +143,13 @@
 
       <section class="page" id="page-settings">
         <div class="page-intro"><div class="eyebrow">PREFERENCES & TOOLS</div><h2>Application settings</h2><p>Save your folder preferences, configure executable locations, or install missing tools directly into a managed folder.</p></div>
+        <div class="panel desktop-update-panel" id="desktopUpdatePanel">
+          <div class="panel-head"><div><div class="eyebrow">APPLICATION MAINTENANCE</div><h3>Software updates</h3><p class="muted small" id="desktopUpdateVersion">Installed version __APP_VERSION__</p></div><button class="btn btn-secondary" id="checkDesktopUpdates">Check for updates</button></div>
+          <div class="update-status-row"><span class="update-status-dot" id="desktopUpdateDot"></span><span id="desktopUpdateMessage" aria-live="polite">The app checks for updates before opening.</span></div>
+          <div class="update-progress-track" role="progressbar" aria-label="Desktop update progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="desktopUpdateProgressTrack"><div class="update-progress-bar" id="desktopUpdateProgressBar"></div></div>
+          <div class="update-progress-meta"><span id="desktopUpdateDetail">Updates are verified before installation.</span><span id="desktopUpdateProgressText">0%</span></div>
+          <p class="help">A downloaded update is installed safely when the app closes, then the new version starts automatically. Active encoding and upload work is not interrupted.</p>
+        </div>
         <div class="panel">
           <div class="panel-head"><div><div class="eyebrow">DEPENDENCY MANAGER</div><h3>Required tools</h3><p class="muted small">PressPlayAnime Media Studio can download and configure these dependencies for you.</p></div><button class="btn btn-secondary" id="refreshDependencies">Check again ↻</button></div>
           <div class="field"><label for="installRoot">Managed installation folder</label><div class="input-action"><input id="installRoot" placeholder="%LOCALAPPDATA%\PressPlayAnimeMediaStudio\tools"><button class="btn btn-secondary" id="browseInstallRoot">Browse</button></div><div class="help">New downloads are installed into subfolders here. Changing this folder affects future installs, not already-installed tools.</div></div>

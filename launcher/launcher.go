@@ -41,7 +41,7 @@ var embedded embed.FS
 var updateConfigJSON []byte
 
 // appVersion is overridden by the Windows release workflow from the Git tag.
-var appVersion = "0.6.9"
+var appVersion = "0.7.2"
 
 const (
 	productName   = "PressPlayAnime Media Studio"
@@ -62,6 +62,23 @@ var state = struct {
 	Error    string `json:"error"`
 	DataDir  string `json:"data_dir"`
 }{Stage: "Starting", Detail: "Preparing the local application", Progress: 1}
+
+type desktopUpdateSnapshot struct {
+	Status           string `json:"status"`
+	Detail           string `json:"detail"`
+	Progress         int    `json:"progress"`
+	CurrentVersion   string `json:"current_version"`
+	AvailableVersion string `json:"available_version,omitempty"`
+	ReadyToInstall   bool   `json:"ready_to_install"`
+	Error            string `json:"error,omitempty"`
+}
+
+var desktopUpdateState = struct {
+	sync.RWMutex
+	desktopUpdateSnapshot
+}{desktopUpdateSnapshot: desktopUpdateSnapshot{Status: "idle", Detail: "Updates have not been checked yet", CurrentVersion: appVersion}}
+var desktopUpdateCheckMu sync.Mutex
+var launcherControlToken string
 
 var backendMu sync.Mutex
 var backendCmd *exec.Cmd
@@ -324,7 +341,7 @@ const statusHTML = `<!doctype html>
 async function tick(){try{const r=await fetch('/status',{cache:'no-store'});const s=await r.json();document.getElementById('stage').textContent=s.stage;document.getElementById('detail').textContent=s.detail;document.getElementById('pct').textContent=s.progress+'%';document.getElementById('bar').style.width=s.progress+'%';document.getElementById('path').textContent=s.data_dir?'Application files: '+s.data_dir:'';if(s.error){const e=document.getElementById('error');e.style.display='block';e.textContent=s.error+'\n\nPlease check bootstrap.log in the application data folder.';}if(s.ready&&s.app_url){document.getElementById('detail').textContent='Setup complete. Opening the application…';location.replace(s.app_url);return;}}catch(e){}setTimeout(tick,800)}tick();
 </script></body></html>`
 
-func startStatusServer() (string, error) {
+func startStatusServer(dataDir, controlToken string) (string, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return "", err
@@ -337,7 +354,7 @@ func startStatusServer() (string, error) {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		io.WriteString(w, statusHTML)
+		_, _ = io.WriteString(w, statusHTML)
 	})
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !isLocal(r) {
@@ -346,11 +363,72 @@ func startStatusServer() (string, error) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Write(statusJSON())
+		_, _ = w.Write(statusJSON())
+	})
+	controlAllowed := func(w http.ResponseWriter, r *http.Request, method string) bool {
+		if r.Method != method || !isLocal(r) || controlToken == "" || r.Header.Get("X-PPA-Launcher-Token") != controlToken {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return false
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		return true
+	}
+	mux.HandleFunc("/update/status", func(w http.ResponseWriter, r *http.Request) {
+		if !controlAllowed(w, r, http.MethodGet) {
+			return
+		}
+		_, _ = w.Write(desktopUpdateStatusJSON())
+	})
+	mux.HandleFunc("/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if !controlAllowed(w, r, http.MethodPost) {
+			return
+		}
+		if err := startManualDesktopUpdateCheck(dataDir); err != nil {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"`+jsonEscape(err.Error())+`"}`)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write(desktopUpdateStatusJSON())
 	})
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second}
 	go server.Serve(listener)
 	return "http://" + listener.Addr().String() + "/", nil
+}
+
+func jsonEscape(value string) string {
+	data, _ := json.Marshal(value)
+	if len(data) >= 2 {
+		return string(data[1 : len(data)-1])
+	}
+	return ""
+}
+
+func desktopUpdateStatusJSON() []byte {
+	desktopUpdateState.RLock()
+	snapshot := desktopUpdateState.desktopUpdateSnapshot
+	desktopUpdateState.RUnlock()
+	data, _ := json.Marshal(snapshot)
+	return data
+}
+
+func setDesktopUpdateState(status, detail, version string, progress int, ready bool, errText string) {
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	desktopUpdateState.Lock()
+	desktopUpdateState.Status = status
+	desktopUpdateState.Detail = detail
+	desktopUpdateState.Progress = progress
+	desktopUpdateState.CurrentVersion = appVersion
+	desktopUpdateState.AvailableVersion = version
+	desktopUpdateState.ReadyToInstall = ready
+	desktopUpdateState.Error = errText
+	desktopUpdateState.Unlock()
 }
 
 func isLocal(r *http.Request) bool {
@@ -877,7 +955,7 @@ func freePort() (int, error) {
 	return port, nil
 }
 
-func startMediaStudio(dataDir, pythonDir string) (string, error) {
+func startMediaStudio(dataDir, pythonDir, statusURL string) (string, error) {
 	port, err := freePort()
 	if err != nil {
 		return "", err
@@ -897,7 +975,8 @@ func startMediaStudio(dataDir, pythonDir string) (string, error) {
 	}
 	cmd := exec.Command(pythonw, filepath.Join(appRoot, "app.py"))
 	cmd.Dir = appRoot
-	cmd.Env = append(os.Environ(), "PPA_APP_DATA_DIR="+dataDir, fmt.Sprintf("PPA_PORT=%d", port), "PPA_SUPPRESS_BROWSER=1", "PPA_ENFORCE_SINGLE_INSTANCE=1", "PPA_INSTANCE_ID="+instanceID)
+	controlURL := strings.TrimRight(statusURL, "/")
+	cmd.Env = append(os.Environ(), "PPA_APP_DATA_DIR="+dataDir, fmt.Sprintf("PPA_PORT=%d", port), "PPA_SUPPRESS_BROWSER=1", "PPA_ENFORCE_SINGLE_INSTANCE=1", "PPA_INSTANCE_ID="+instanceID, "PPA_APP_VERSION="+appVersion, "PPA_LAUNCHER_CONTROL_URL="+controlURL, "PPA_LAUNCHER_CONTROL_TOKEN="+launcherControlToken)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	if err := cmd.Start(); err != nil {
@@ -941,7 +1020,7 @@ func startMediaStudio(dataDir, pythonDir string) (string, error) {
 			}
 			decodeErr := json.NewDecoder(resp.Body).Decode(&health)
 			resp.Body.Close()
-			if resp.StatusCode == 200 && decodeErr == nil && health.OK && health.Version == "0.6.9" && health.InstanceID == instanceID {
+			if resp.StatusCode == 200 && decodeErr == nil && health.OK && health.Version == appVersion && health.InstanceID == instanceID {
 				return appURL, nil
 			}
 			if resp.StatusCode == 200 && decodeErr == nil && health.OK {
@@ -1347,7 +1426,7 @@ func fetchLatestDesktopRelease(repo string) (githubReleaseResponse, error) {
 	return release, nil
 }
 
-func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string, dataDir string) (string, string, error) {
+func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string, dataDir string, onProgress func(downloaded, total int64)) (string, string, error) {
 	var selected *struct {
 		Name               string `json:"name"`
 		BrowserDownloadURL string `json:"browser_download_url"`
@@ -1424,9 +1503,31 @@ func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string
 		}
 	}()
 	digest := sha256.New()
-	written, err := io.Copy(io.MultiWriter(stageFile, digest), io.LimitReader(resp.Body, maxDesktopUpdateBytes+1))
-	if err != nil {
-		return "", "", fmt.Errorf("the Windows update download was interrupted: %w", err)
+	buf := make([]byte, 1024*1024)
+	var written int64
+	lastProgress := time.Time{}
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if written+int64(n) > maxDesktopUpdateBytes {
+				return "", "", errors.New("the Windows update download exceeded the size limit")
+			}
+			if _, err := stageFile.Write(buf[:n]); err != nil {
+				return "", "", fmt.Errorf("could not write the downloaded update: %w", err)
+			}
+			_, _ = digest.Write(buf[:n])
+			written += int64(n)
+			if onProgress != nil && (time.Since(lastProgress) > 150*time.Millisecond || written == selected.Size) {
+				onProgress(written, selected.Size)
+				lastProgress = time.Now()
+			}
+		}
+		if readErr != nil {
+			if readErr != io.EOF {
+				return "", "", fmt.Errorf("the Windows update download was interrupted: %w", readErr)
+			}
+			break
+		}
 	}
 	if written == 0 || written > maxDesktopUpdateBytes {
 		return "", "", errors.New("the Windows update download was empty or exceeded the size limit")
@@ -1450,7 +1551,7 @@ func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string
 	if err := os.Rename(tempPath, stagedPath); err != nil {
 		return "", "", fmt.Errorf("could not stage the verified update: %w", err)
 	}
-	keepTemp = true // The temporary path has been renamed into stagedPath.
+	keepTemp = true
 	_ = os.Remove(tempPath)
 	logLine(dataDir, fmt.Sprintf("Downloaded and SHA-256 verified GitHub release %s (%d bytes)", asset.TagName, written))
 	return stagedPath, actualHash, nil
@@ -1475,7 +1576,7 @@ func startDesktopUpdateHelper(dataDir, stagedPath, expectedHash string, restartA
 	}
 	logPath := filepath.Join(dataDir, "update.log")
 	cmd := exec.Command(
-		powershellExecutable(), "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", helperScript,
+		powershellExecutable(), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", helperScript,
 		"-ParentProcessId", strconv.Itoa(os.Getpid()),
 		"-TargetExe", targetExe,
 		"-StagedExe", stagedPath,
@@ -1538,95 +1639,161 @@ func applyPendingDesktopUpdate(dataDir string) bool {
 	return true
 }
 
-func checkAndStageDesktopUpdate(dataDir string) (bool, error) {
+func checkAndStageDesktopUpdate(dataDir string, startup bool) (bool, error) {
 	config, err := loadDesktopUpdateConfig()
 	if err != nil {
+		setDesktopUpdateState("failed", "The update configuration could not be read", "", 0, false, err.Error())
 		return false, err
 	}
 	if !config.Enabled || config.Repository == "" {
+		message := "Automatic updates are not enabled in this build. Release builds must be published by the GitHub Actions release workflow."
+		setDesktopUpdateState("disabled", message, "", 100, false, "")
+		logLine(dataDir, message)
 		return false, nil
 	}
-	cachePath := filepath.Join(dataDir, "update-check.json")
-	cache := readUpdateCheckCache(cachePath)
-	interval := time.Duration(config.CheckIntervalHours) * time.Hour
-	if !cache.LastCheckedAt.IsZero() && time.Since(cache.LastCheckedAt) < interval {
-		return false, nil
-	}
-	logLine(dataDir, "Checking GitHub for a newer stable desktop release")
+
+	setDesktopUpdateState("checking", "Checking GitHub for the latest stable Windows release…", "", 5, false, "")
+	setState("Checking for updates", "Checking GitHub for the latest stable PressPlayAnime Media Studio release", 4)
+	logLine(dataDir, "Checking GitHub for a newer stable desktop release before opening the main application")
 	release, err := fetchLatestDesktopRelease(config.Repository)
 	if err != nil {
+		setDesktopUpdateState("failed", "The GitHub update check did not complete. The app will still start normally.", "", 0, false, err.Error())
 		return false, err
 	}
+	cachePath := filepath.Join(dataDir, "update-check.json")
 	if !isNewerSemanticVersion(release.TagName, appVersion) {
 		writeUpdateCheckCache(cachePath, release.TagName)
+		message := fmt.Sprintf("You're up to date. Installed version %s; latest stable release %s.", appVersion, release.TagName)
+		setDesktopUpdateState("current", message, release.TagName, 100, false, "")
 		logLine(dataDir, fmt.Sprintf("Desktop application is current (installed %s, latest GitHub release %s)", appVersion, release.TagName))
 		return false, nil
 	}
+
 	logLine(dataDir, fmt.Sprintf("A newer desktop release is available: %s (installed %s)", release.TagName, appVersion))
 	targetExe, err := os.Executable()
 	if err != nil {
 		return false, err
 	}
-	stagedPath, digest, err := downloadVerifiedDesktopUpdate(release, targetExe, dataDir)
+	setDesktopUpdateState("downloading", fmt.Sprintf("Downloading version %s…", release.TagName), release.TagName, 10, false, "")
+	setState("Downloading update", fmt.Sprintf("Downloading PressPlayAnime Media Studio %s", release.TagName), 10)
+	stagedPath, digest, err := downloadVerifiedDesktopUpdate(release, targetExe, dataDir, func(downloaded, total int64) {
+		percent := 10
+		if total > 0 {
+			percent = 10 + int(float64(downloaded)/float64(total)*68)
+		}
+		setDesktopUpdateState("downloading", fmt.Sprintf("Downloading version %s… %s of %s", release.TagName, formatBytes(downloaded), formatBytes(total)), release.TagName, percent, false, "")
+		setState("Downloading update", fmt.Sprintf("Downloading %s · %s of %s", release.TagName, formatBytes(downloaded), formatBytes(total)), percent)
+	})
 	if err != nil {
+		setDesktopUpdateState("failed", "The update could not be downloaded. The current version will be kept.", release.TagName, 0, false, err.Error())
 		return false, err
 	}
+
+	setDesktopUpdateState("verifying", "Download complete. Verifying file size and SHA-256…", release.TagName, 84, false, "")
+	setState("Verifying update", "Checking the downloaded executable against GitHub's published SHA-256 digest", 84)
+	// The download routine has already verified the complete byte count and digest.
+	// Persist only the verified staged file, then hand it to the separate installer.
 	pending := pendingDesktopUpdate{StagedPath: stagedPath, ExpectedSHA256: digest, Version: release.TagName}
 	if err := writePendingDesktopUpdate(dataDir, pending); err != nil {
 		_ = os.Remove(stagedPath)
+		setDesktopUpdateState("failed", "The verified update could not be prepared for installation.", release.TagName, 0, false, err.Error())
 		return false, fmt.Errorf("could not save pending update metadata: %w", err)
 	}
-	if err := startDesktopUpdateHelper(dataDir, stagedPath, digest, false); err != nil {
-		_ = os.Remove(stagedPath)
-		_ = os.Remove(pendingDesktopUpdatePath(dataDir))
-		return false, err
-	}
 	writeUpdateCheckCache(cachePath, release.TagName)
-	logLine(dataDir, "Verified update staged. The launcher will be replaced automatically after the application closes; the update will be active on the next launch.")
-	return true, nil
+	setDesktopUpdateState("ready", fmt.Sprintf("Version %s is downloaded and verified. Installation will begin when the app closes.", release.TagName), release.TagName, 100, true, "")
+	setState("Update ready to install", fmt.Sprintf("Version %s is verified. Preparing the safe Windows installer…", release.TagName), 100)
+	logLine(dataDir, fmt.Sprintf("Verified release %s is ready; installation will start after the current launcher closes", release.TagName))
+
+	if startup {
+		if err := startDesktopUpdateHelper(dataDir, stagedPath, digest, true); err != nil {
+			setDesktopUpdateState("failed", "The update is ready, but the installer could not be started. The current version is still installed.", release.TagName, 100, true, err.Error())
+			return false, err
+		}
+		logLine(dataDir, "Startup update handoff started; the installer will replace the executable and relaunch the updated version")
+		return true, nil
+	}
+	return false, nil
 }
 
-func monitorDesktopUpdates(dataDir string) {
-	config, err := loadDesktopUpdateConfig()
+func formatBytes(value int64) string {
+	if value < 0 {
+		value = 0
+	}
+	const unit = 1024
+	if value < unit {
+		return fmt.Sprintf("%d B", value)
+	}
+	div, exp := int64(unit), 0
+	for n := value / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(value)/float64(div), "KMGTPE"[exp])
+}
+
+func startManualDesktopUpdateCheck(dataDir string) error {
+	if !desktopUpdateCheckMu.TryLock() {
+		return errors.New("an update check is already in progress")
+	}
+	setDesktopUpdateState("checking", "Checking GitHub for updates…", "", 4, false, "")
+	go func() {
+		defer desktopUpdateCheckMu.Unlock()
+		_, err := checkAndStageDesktopUpdate(dataDir, false)
+		if err != nil {
+			logLine(dataDir, "Manual desktop update check failed: "+err.Error())
+		}
+	}()
+	return nil
+}
+
+func startPendingDesktopUpdateAfterShutdown(dataDir string) {
+	data, err := os.ReadFile(pendingDesktopUpdatePath(dataDir))
 	if err != nil {
-		logLine(dataDir, "Automatic update configuration error: "+err.Error())
 		return
 	}
-	if !config.Enabled || config.Repository == "" {
-		logLine(dataDir, "Automatic updates are not enabled in this build; configure launcher/update-config.json before publishing a GitHub release.")
+	var pending pendingDesktopUpdate
+	if err := json.Unmarshal(data, &pending); err != nil || pending.StagedPath == "" || !regexp.MustCompile(`^[a-fA-F0-9]{64}$`).MatchString(pending.ExpectedSHA256) {
+		logLine(dataDir, "Pending desktop update metadata is invalid; not starting the installer")
 		return
 	}
-	check := func() bool {
-		staged, checkErr := checkAndStageDesktopUpdate(dataDir)
-		if checkErr != nil {
-			logLine(dataDir, "Automatic update check failed; the application will continue normally: "+checkErr.Error())
-		}
-		return staged
-	}
-	if check() {
+	if _, err := os.Stat(pending.StagedPath); err != nil {
+		logLine(dataDir, "Pending desktop update file is missing; not starting the installer")
 		return
 	}
-	ticker := time.NewTicker(15 * time.Minute)
-	defer ticker.Stop()
-	for range ticker.C {
-		if check() {
-			return
-		}
+	if err := startDesktopUpdateHelper(dataDir, pending.StagedPath, pending.ExpectedSHA256, true); err != nil {
+		logLine(dataDir, "Could not start the desktop update installer after shutdown: "+err.Error())
+		return
 	}
+	logLine(dataDir, "Pending verified update installer started after the app closed")
 }
 
-func setupAndLaunch(dataDir, statusURL string) error {
+func setupAndLaunch(dataDir, statusURL string) (bool, error) {
 	state.Lock()
 	state.DataDir = dataDir
 	state.Unlock()
 	logLine(dataDir, "Launcher started; OS="+runtime.GOOS+" arch="+runtime.GOARCH)
 	setState("Preparing application files", "Unpacking the encoder, uploader, native desktop host, web interface, and supplied Windows tools", 2)
 	if err := extractEmbedded(dataDir); err != nil {
-		return err
+		return false, err
 	}
-	setState("Opening desktop window", "Starting the native Windows WebView2 window", 3)
+	pickerModule := filepath.Join(dataDir, "app", "windows_picker.py")
+	if _, err := os.Stat(pickerModule); err != nil {
+		return false, fmt.Errorf("the unified Windows Explorer picker module was not extracted (%s). Rebuild the app after confirming launcher/payload/windows_picker.py exists: %w", pickerModule, err)
+	}
+	setState("Opening desktop window", "Starting the native Windows WebView2 update and setup screen", 3)
 	if err := startDesktopHost(dataDir, statusURL); err != nil {
-		return err
+		return false, err
+	}
+
+	// Every launch checks the latest stable release before the main app is opened.
+	// If a newer version is found, a separate Windows installer replaces this
+	// executable after the launcher exits and immediately relaunches the update.
+	updateHandoff, updateErr := checkAndStageDesktopUpdate(dataDir, true)
+	if updateErr != nil {
+		logLine(dataDir, "Startup update check failed; continuing with the installed version: "+updateErr.Error())
+		setState("Continuing startup", "The update check could not finish. The currently installed app will open normally.", 4)
+	} else if updateHandoff {
+		return true, nil
 	}
 
 	// Find usable local copies before downloading or extracting replacements.
@@ -1635,28 +1802,28 @@ func setupAndLaunch(dataDir, statusURL string) error {
 
 	pythonDir, err := ensurePython(dataDir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	ffmpegPath, ffprobePath, err := ensureFFmpeg(dataDir, pythonDir, detected["ffmpeg"], detected["ffprobe"])
 	if err != nil {
-		return err
+		return false, err
 	}
 	detected["ffmpeg"], detected["ffprobe"] = ffmpegPath, ffprobePath
 
 	bundled, err := installBundledTools(dataDir, detected)
 	if err != nil {
-		return err
+		return false, err
 	}
 	detected["shaka"], detected["b2"] = bundled["shaka"], bundled["b2"]
 
 	setState("Saving configuration", "Saving detected or installed executable paths so they are ready next time", 91)
 	if err := ensureSettings(dataDir, detected); err != nil {
-		return err
+		return false, err
 	}
 	setState("Launching Media Studio", "Loading the application inside the native desktop window", 95)
-	appURL, err := startMediaStudio(dataDir, pythonDir)
+	appURL, err := startMediaStudio(dataDir, pythonDir, statusURL)
 	if err != nil {
-		return err
+		return false, err
 	}
 	state.Lock()
 	state.AppURL = appURL
@@ -1666,7 +1833,7 @@ func setupAndLaunch(dataDir, statusURL string) error {
 	state.Progress = 100
 	state.Unlock()
 	logLine(dataDir, "Media Studio loaded in the native desktop window at "+appURL)
-	return nil
+	return false, nil
 }
 
 func main() {
@@ -1701,12 +1868,23 @@ func main() {
 		// and starts the updated launcher. Do not open the old version's UI.
 		return
 	}
-	statusURL, err := startStatusServer()
+	launcherControlToken, err = newInstanceID()
+	if err != nil {
+		messageBox(productName, "Could not create a private update-control token: "+err.Error(), 0x10)
+		return
+	}
+	statusURL, err := startStatusServer(dataDir, launcherControlToken)
 	if err != nil {
 		messageBox(productName, "Could not start the local setup page: "+err.Error(), 0x10)
 		return
 	}
-	if err := setupAndLaunch(dataDir, statusURL); err != nil {
+	updateHandoff, setupErr := setupAndLaunch(dataDir, statusURL)
+	if updateHandoff {
+		// The visible Windows installer waits for this launcher to exit, replaces
+		// the executable, then starts the newly installed version.
+		return
+	}
+	if err := setupErr; err != nil {
 		logLine(dataDir, "SETUP ERROR: "+err.Error())
 		setError(err)
 		// Keep setup errors visible in the native window. If the WebView failed
@@ -1751,11 +1929,6 @@ func main() {
 		closeDesktopJob()
 		return
 	}
-
-	// Check GitHub releases in the background. Downloads are verified and
-	// staged beside the launcher; replacement happens only after this process
-	// exits, so active encoding/uploads are never interrupted.
-	go monitorDesktopUpdates(dataDir)
 
 	// The launcher supervises both the backend and the native WebView process.
 	// Closing the window releases the backend's page lease; the explicit Exit
@@ -1811,4 +1984,5 @@ func main() {
 	}
 	closeBackendJob()
 	closeDesktopJob()
+	startPendingDesktopUpdateAfterShutdown(dataDir)
 }

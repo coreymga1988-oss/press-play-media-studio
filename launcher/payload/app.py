@@ -28,7 +28,23 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 APP_NAME = "PressPlayAnime Media Studio"
-APP_VERSION = "0.6.9"
+
+def _load_app_version() -> str:
+    """Use the version injected by the native launcher; fall back to VERSION in source runs."""
+    configured = os.environ.get("PPA_APP_VERSION", "").strip()
+    if configured and re.fullmatch(r"\d+\.\d+\.\d+", configured):
+        return configured
+    try:
+        source_version = (Path(__file__).resolve().parent / "VERSION").read_text(encoding="utf-8").strip()
+        if re.fullmatch(r"\d+\.\d+\.\d+", source_version):
+            return source_version
+    except OSError:
+        pass
+    return "0.0.0"
+
+APP_VERSION = _load_app_version()
+LAUNCHER_CONTROL_URL = os.environ.get("PPA_LAUNCHER_CONTROL_URL", "").strip().rstrip("/")
+LAUNCHER_CONTROL_TOKEN = os.environ.get("PPA_LAUNCHER_CONTROL_TOKEN", "").strip()
 
 if getattr(sys, "frozen", False):
     RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
@@ -294,6 +310,7 @@ if WEB_ROOT.is_dir():
 def index() -> HTMLResponse:
     page = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
     page = page.replace("__LOCAL_APP_TOKEN__", APP_TOKEN)
+    page = page.replace("__APP_VERSION__", APP_VERSION)
     headers = {
         "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
         "Cache-Control": "no-store, no-cache, must-revalidate",
@@ -384,170 +401,29 @@ def _run_native_picker(dialog_call: Callable[[], Any]) -> Any:
     finally:
         NATIVE_PICKER_LOCK.release()
 
-def _native_dialog(kind: str) -> str:
-    """Use Windows' built-in common dialogs without requiring Tcl/Tk."""
+def _native_dialog(kind: str, initial_path: str | None = None) -> str:
+    """Open every single-item Browse action through the shared Explorer dialog."""
     if os.name != "nt":
         raise HTTPException(400, "Native file browsing is supported by the Windows build.")
+    from windows_picker import PickerError, select_path
 
-    import ctypes
-    from ctypes import wintypes
-
-    if kind == "folder":
-        class BROWSEINFOW(ctypes.Structure):
-            _fields_ = [
-                ("hwndOwner", wintypes.HWND),
-                ("pidlRoot", ctypes.c_void_p),
-                ("pszDisplayName", wintypes.LPWSTR),
-                ("lpszTitle", wintypes.LPCWSTR),
-                ("ulFlags", wintypes.UINT),
-                ("lpfn", ctypes.c_void_p),
-                ("lParam", ctypes.c_ssize_t),
-                ("iImage", ctypes.c_int),
-            ]
-
-        display_name = ctypes.create_unicode_buffer(32768)
-        info = BROWSEINFOW()
-        info.pszDisplayName = ctypes.cast(display_name, wintypes.LPWSTR)
-        info.lpszTitle = "Choose a folder"
-        info.ulFlags = 0x0001 | 0x0040  # BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
-        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
-        ole32 = ctypes.WinDLL("ole32", use_last_error=True)
-        shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
-        shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
-        shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
-        shell32.SHGetPathFromIDListW.restype = wintypes.BOOL
-        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
-        pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
-        if not pidl:
-            return ""
-        try:
-            path_buffer = ctypes.create_unicode_buffer(32768)
-            if not shell32.SHGetPathFromIDListW(ctypes.c_void_p(pidl), path_buffer):
-                return ""
-            return path_buffer.value
-        finally:
-            ole32.CoTaskMemFree(ctypes.c_void_p(pidl))
-
-    if kind not in {"video", "executable"}:
-        raise HTTPException(400, "Unknown file picker type.")
-
-    class OPENFILENAMEW(ctypes.Structure):
-        _fields_ = [
-            ("lStructSize", wintypes.DWORD),
-            ("hwndOwner", wintypes.HWND),
-            ("hInstance", wintypes.HINSTANCE),
-            ("lpstrFilter", wintypes.LPCWSTR),
-            ("lpstrCustomFilter", wintypes.LPWSTR),
-            ("nMaxCustFilter", wintypes.DWORD),
-            ("nFilterIndex", wintypes.DWORD),
-            ("lpstrFile", wintypes.LPWSTR),
-            ("nMaxFile", wintypes.DWORD),
-            ("lpstrFileTitle", wintypes.LPWSTR),
-            ("nMaxFileTitle", wintypes.DWORD),
-            ("lpstrInitialDir", wintypes.LPCWSTR),
-            ("lpstrTitle", wintypes.LPCWSTR),
-            ("Flags", wintypes.DWORD),
-            ("nFileOffset", wintypes.WORD),
-            ("nFileExtension", wintypes.WORD),
-            ("lpstrDefExt", wintypes.LPCWSTR),
-            ("lCustData", ctypes.c_ssize_t),
-            ("lpfnHook", ctypes.c_void_p),
-            ("lpTemplateName", wintypes.LPCWSTR),
-            ("pvReserved", ctypes.c_void_p),
-            ("dwReserved", wintypes.DWORD),
-            ("FlagsEx", wintypes.DWORD),
-        ]
-
-    file_buffer = ctypes.create_unicode_buffer(32768)
-    if kind == "video":
-        filters = "Video files\0*.mkv;*.mp4;*.mov;*.m4v;*.avi;*.ts;*.webm;*.wmv;*.mpg;*.mpeg\0All files\0*.*\0\0"
-        title = "Choose a source video"
-    else:
-        filters = "Windows executables\0*.exe;*.cmd;*.bat\0All files\0*.*\0\0"
-        title = "Choose an executable"
-    ofn = OPENFILENAMEW()
-    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
-    ofn.lpstrFilter = filters
-    ofn.lpstrFile = ctypes.cast(file_buffer, wintypes.LPWSTR)
-    ofn.nMaxFile = len(file_buffer)
-    ofn.lpstrTitle = title
-    ofn.Flags = 0x00001000 | 0x00000800 | 0x00080000  # FILEMUSTEXIST | PATHMUSTEXIST | EXPLORER
-    comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
-    comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
-    comdlg32.GetOpenFileNameW.restype = wintypes.BOOL
-    if comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
-        return file_buffer.value
-    error = ctypes.get_last_error()
-    if error:
-        raise HTTPException(500, f"Windows file picker failed (error {error}).")
-    return ""
+    try:
+        return select_path(kind, initial_path=initial_path)
+    except PickerError as exc:
+        raise HTTPException(500, f"The Windows Explorer picker failed: {exc}") from exc
 
 
-def _native_multi_file_dialog(kind: str) -> list[str]:
-    """Open the standard Windows multi-select file picker for external tracks."""
+def _native_multi_file_dialog(kind: str, initial_path: str | None = None) -> list[str]:
+    """Open external audio/subtitle selection through the same Explorer dialog."""
     if os.name != "nt":
         raise HTTPException(400, "Native file browsing is supported by the Windows build.")
-    if kind not in {"audio", "subtitle"}:
-        raise HTTPException(400, "Unknown external track picker type.")
+    from windows_picker import PickerError, select_files
 
-    import ctypes
-    from ctypes import wintypes
+    try:
+        return select_files(kind, initial_path=initial_path)
+    except PickerError as exc:
+        raise HTTPException(500, f"The Windows Explorer picker failed: {exc}") from exc
 
-    class OPENFILENAMEW(ctypes.Structure):
-        _fields_ = [
-            ("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND),
-            ("hInstance", wintypes.HINSTANCE), ("lpstrFilter", wintypes.LPCWSTR),
-            ("lpstrCustomFilter", wintypes.LPWSTR), ("nMaxCustFilter", wintypes.DWORD),
-            ("nFilterIndex", wintypes.DWORD), ("lpstrFile", wintypes.LPWSTR),
-            ("nMaxFile", wintypes.DWORD), ("lpstrFileTitle", wintypes.LPWSTR),
-            ("nMaxFileTitle", wintypes.DWORD), ("lpstrInitialDir", wintypes.LPCWSTR),
-            ("lpstrTitle", wintypes.LPCWSTR), ("Flags", wintypes.DWORD),
-            ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD),
-            ("lpstrDefExt", wintypes.LPCWSTR), ("lCustData", ctypes.c_ssize_t),
-            ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", wintypes.LPCWSTR),
-            ("pvReserved", ctypes.c_void_p), ("dwReserved", wintypes.DWORD),
-            ("FlagsEx", wintypes.DWORD),
-        ]
-
-    if kind == "audio":
-        filters = (
-            "Audio files\0*.m4a;*.aac;*.mp3;*.wav;*.flac;*.ogg;*.opus;*.mka;*.mp4;*.mkv;*.mov;*.ac3;*.eac3;*.dts;*.aiff;*.aif;*.wma;*.caf;*.amr\0"
-            "All files\0*.*\0\0"
-        )
-        title = "Choose external audio track(s)"
-    else:
-        filters = (
-            "Text subtitle files\0*.srt;*.ass;*.ssa;*.vtt\0"
-            "All files\0*.*\0\0"
-        )
-        title = "Choose external subtitle file(s)"
-
-    # OFN_ALLOWMULTISELECT expects a buffer large enough for a directory plus
-    # all selected file names. OFN_EXPLORER returns them as NUL-separated text.
-    file_buffer = ctypes.create_unicode_buffer(65536)
-    ofn = OPENFILENAMEW()
-    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
-    ofn.lpstrFilter = filters
-    ofn.lpstrFile = ctypes.cast(file_buffer, wintypes.LPWSTR)
-    ofn.nMaxFile = len(file_buffer)
-    ofn.lpstrTitle = title
-    ofn.Flags = 0x00001000 | 0x00000800 | 0x00080000 | 0x00000200  # FILEMUSTEXIST | PATHMUSTEXIST | EXPLORER | ALLOWMULTISELECT
-    comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
-    comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
-    comdlg32.GetOpenFileNameW.restype = wintypes.BOOL
-    if not comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
-        error = ctypes.get_last_error()
-        if error:
-            raise HTTPException(500, f"Windows file picker failed (error {error}).")
-        return []
-
-    parts = [part for part in file_buffer[:].split("\0") if part]
-    if not parts:
-        return []
-    if len(parts) == 1:
-        return [parts[0]]
-    folder, names = parts[0], parts[1:]
-    return [os.path.join(folder, name) for name in names]
 
 def _log_picker_event(message: str) -> None:
     try:
@@ -558,36 +434,40 @@ def _log_picker_event(message: str) -> None:
 
 
 @app.get("/api/browse")
-def browse(kind: str = "folder"):
+def browse(kind: str = "folder", initial_path: str = ""):
     if kind not in {"folder", "video", "executable"}:
         raise HTTPException(400, "Unsupported browse type.")
-    _log_picker_event(f"Native picker requested: {kind}")
+    if len(initial_path) > 32768 or "\x00" in initial_path:
+        raise HTTPException(400, "The starting path is invalid or too long.")
+    _log_picker_event(f"Explorer picker requested: {kind}; has_start_path={bool(initial_path.strip())}")
     try:
-        path = _run_native_picker(lambda: _native_dialog(kind))
-        _log_picker_event(f"Native picker completed: {kind}; selected={bool(path)}")
+        path = _run_native_picker(lambda: _native_dialog(kind, initial_path.strip() or None))
+        _log_picker_event(f"Explorer picker completed: {kind}; selected={bool(path)}")
         return {"path": path}
     except HTTPException as exc:
-        _log_picker_event(f"Native picker failed: {kind}; HTTP {exc.status_code}: {exc.detail}")
+        _log_picker_event(f"Explorer picker failed: {kind}; HTTP {exc.status_code}: {exc.detail}")
         raise
     except Exception as exc:
-        _log_picker_event(f"Native picker crashed: {kind}; {type(exc).__name__}: {exc}")
+        _log_picker_event(f"Explorer picker crashed: {kind}; {type(exc).__name__}: {exc}")
         raise HTTPException(500, f"The Windows {kind} selection window failed: {exc}") from exc
 
 
 @app.get("/api/browse/tracks")
-def browse_tracks(kind: str = "audio"):
+def browse_tracks(kind: str = "audio", initial_path: str = ""):
     if kind not in {"audio", "subtitle"}:
         raise HTTPException(400, "Unsupported external track type.")
-    _log_picker_event(f"Native multi-file picker requested: {kind}")
+    if len(initial_path) > 32768 or "\x00" in initial_path:
+        raise HTTPException(400, "The starting path is invalid or too long.")
+    _log_picker_event(f"Explorer multi-file picker requested: {kind}; has_start_path={bool(initial_path.strip())}")
     try:
-        paths = _run_native_picker(lambda: _native_multi_file_dialog(kind))
-        _log_picker_event(f"Native multi-file picker completed: {kind}; selected={len(paths)}")
+        paths = _run_native_picker(lambda: _native_multi_file_dialog(kind, initial_path.strip() or None))
+        _log_picker_event(f"Explorer multi-file picker completed: {kind}; selected={len(paths)}")
         return {"paths": paths}
     except HTTPException as exc:
-        _log_picker_event(f"Native multi-file picker failed: {kind}; HTTP {exc.status_code}: {exc.detail}")
+        _log_picker_event(f"Explorer multi-file picker failed: {kind}; HTTP {exc.status_code}: {exc.detail}")
         raise
     except Exception as exc:
-        _log_picker_event(f"Native multi-file picker crashed: {kind}; {type(exc).__name__}: {exc}")
+        _log_picker_event(f"Explorer multi-file picker crashed: {kind}; {type(exc).__name__}: {exc}")
         raise HTTPException(500, f"The Windows {kind} selection window failed: {exc}") from exc
 
 
@@ -783,6 +663,53 @@ def _find_package_manifest(source_folder: str, extension: str) -> str:
     preferred = [p for p in candidates if re.search(r"master|manifest|index|main|playlist", p.name, re.I)]
     chosen = preferred[0] if preferred else candidates[0]
     return chosen.relative_to(root).as_posix()
+
+
+def _launcher_control_request(path: str, method: str = "GET") -> dict[str, Any]:
+    """Proxy update controls to the parent Go launcher over authenticated loopback HTTP."""
+    if not LAUNCHER_CONTROL_URL or not LAUNCHER_CONTROL_TOKEN:
+        return {
+            "status": "unavailable",
+            "detail": "Update controls are available in the packaged Windows desktop app.",
+            "progress": 0,
+            "current_version": APP_VERSION,
+            "ready_to_install": False,
+        }
+    url = f"{LAUNCHER_CONTROL_URL}{path}"
+    body = b"{}" if method == "POST" else None
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "X-PPA-Launcher-Token": LAUNCHER_CONTROL_TOKEN,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            payload = json.loads(response.read(128 * 1024).decode("utf-8"))
+            return payload if isinstance(payload, dict) else {"status": "failed", "detail": "The launcher returned an invalid update status."}
+    except urllib.error.HTTPError as exc:
+        try:
+            response_data = json.loads(exc.read(16 * 1024).decode("utf-8"))
+            message = str(response_data.get("error") or response_data.get("detail") or exc.reason)
+        except Exception:
+            message = str(exc.reason)
+        raise HTTPException(exc.code, f"The desktop updater could not be reached: {message}") from exc
+    except (OSError, TimeoutError, ValueError) as exc:
+        raise HTTPException(503, f"The desktop updater is not responding: {exc}") from exc
+
+
+@app.get("/api/desktop-update")
+def desktop_update_status():
+    return _launcher_control_request("/update/status", "GET")
+
+
+@app.post("/api/desktop-update/check")
+def desktop_update_check():
+    return _launcher_control_request("/update/check", "POST")
 
 
 @app.get("/api/settings")

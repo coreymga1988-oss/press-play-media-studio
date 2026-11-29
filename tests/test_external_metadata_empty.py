@@ -85,9 +85,9 @@ class EmptyExternalMetadataTests(unittest.TestCase):
                 studio.JOBS = old_jobs
 
     def test_release_version_is_consistent(self):
-        self.assertIn('APP_VERSION = "0.6.9"', self.app)
-        self.assertIn("Version 0.6.9", self.html)
-        self.assertIn("app.js?v=0.6.9", self.html)
+        self.assertIn("APP_VERSION = _load_app_version()", self.app)
+        self.assertIn("Version __APP_VERSION__", self.html)
+        self.assertIn("app.js?v=__APP_VERSION__", self.html)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

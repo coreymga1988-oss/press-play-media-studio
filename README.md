@@ -1,6 +1,14 @@
-# PressPlayAnime Media Studio v0.6.9 (Windows x64)
+# PressPlayAnime Media Studio v0.7.2 (Windows x64)
 
 A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
+
+## v0.7.2 startup updates and unified Windows Browse dialogs
+
+Updater-enabled releases check GitHub Releases before opening the main app. The startup window shows download progress, verifies the expected file size and GitHub SHA-256 digest, then hands the verified EXE to a separate Windows installer window. The installer displays progress as it backs up the current EXE, replaces it, and starts the updated version. Settings also includes **Check for updates**; a manual update is staged while the app remains open and installed when the user closes it. The app version shown in the interface is injected from the release tag.
+
+All Browse controls now share one Windows Explorer Common Item Dialog implementation (`windows_picker.py`) for folders, videos, executables, and multi-select external audio/subtitle files. The Go launcher embeds the module in `launcher/payload` and checks that it was extracted before starting the backend.
+
+The current v0.6.9 installation must be manually upgraded to the first updater-enabled release. Automatic GitHub updates require a public repository; no private access token is embedded in the app. See [AUTO-UPDATES.md](AUTO-UPDATES.md).
 
 ## v0.6.9 create episodes from Backblaze Upload
 
@@ -44,7 +52,7 @@ The native WebView window loads the same `web/` HTML, CSS, and JavaScript served
 
 Closing the desktop window sends the existing page-specific disconnect beacon, allowing FastAPI to stop the backend and cancel app-owned child processes. The Go launcher supervises both the WebView host and backend in Windows Job Objects. Choosing Exit shuts down immediately. Closing the app during an encode or upload cancels that operation, and partial output must not be published. Cleanup is scoped to processes started by this application and does not terminate unrelated processes with the same executable names.
 
-All file and folder Browse buttons use the same direct Windows native Shell/common-dialog implementation used by v0.6.2. Folder selection uses SHBrowseForFolderW; video/executable selection and external audio/subtitle multi-selection use GetOpenFileNameW. The backend and frontend serialize picker requests, and the lock is always released after selection, cancellation, or error.
+All file and folder Browse buttons use the same Windows Explorer Common Item Dialog (`IFileOpenDialog`) through `windows_picker.py`. Folder, video, executable, and multi-select external audio/subtitle modes share the same dialog component with different options and file filters. The backend and frontend serialize picker requests, pass the current field value as the initial location, and release the lock after selection, cancellation, or error.
 
 The launcher has a per-user single-instance mutex, and the backend has a separate instance guard. A second launch is rejected instead of creating another local server. The launcher verifies the backend's version and per-launch nonce before navigating the native window to the app, so it will not attach to an older or unrelated local service that happens to answer on the selected port.
 
@@ -62,7 +70,7 @@ For direct development launches, `Run-PressPlayAnime-Media-Studio.bat` installs 
 
 ## Verification note
 
-The regression suite covers the existing Browse routes, Win32 folder/file dialog routes, picker lock release, text/plain disconnect beacons, duplicate-instance detection, launcher health nonces, process-tree cleanup, and the new loopback-only WebView startup URL validator. JavaScript syntax and Windows x64 cross-compilation can be checked in the build environment. The packaged WebView2 host, native Windows dialogs, and window-close behavior still require a real Windows desktop build and test.
+The regression suite covers the shared Windows picker modes and filters, Browse routes and initial paths, picker lock release, text/plain disconnect beacons, duplicate-instance detection, launcher health nonces, updater startup ordering, verified install/relaunch handoff, and version injection. JavaScript syntax and Windows x64 cross-compilation are checked in this source environment. The packaged WebView2 host, native Windows dialogs, PowerShell installer window, and full update/relaunch sequence still require a real Windows desktop build and test.
 
 
 ## HLS and DASH manifest validation
@@ -76,9 +84,8 @@ The encoder automatically uses all supported audio and subtitle tracks embedded 
 
 ## v0.6.6 native picker restoration and shutdown reliability
 
-- Folder selection uses the v0.6.2 Windows Shell folder picker (`SHBrowseForFolderW`).
-- Video and executable selection use the v0.6.2 common file dialog (`GetOpenFileNameW`).
-- External audio and subtitle selection use the same native file dialog with multi-select enabled.
+- Folder, video, executable, external audio, and subtitle selection use the shared Windows Explorer Common Item Dialog (`IFileOpenDialog`).
+- External audio and subtitle selection enable multi-select through the same dialog options.
 - The internal picker logger is no longer registered as a duplicate `/api/browse` route; one route handles folders/single files and one route handles multiple external tracks.
 - Both `pagehide` and `beforeunload` send the page-specific disconnect beacon. Duplicate delivery is safe because disconnects are scoped to a unique document ID.
 - The idle backend heartbeat fallback remains 150 seconds; active work is still protected from ambiguous missed heartbeats and is not terminated just because a browser timer was throttled.
@@ -97,7 +104,7 @@ The website must be deployed before using this feature. Configure its private vi
 
 Existing episodes are migrated additively with `seasonNumber` defaulting to Season 1 when unset; edit the season in Admin → Series & Episodes when needed. The website's normal startup migration adds the missing column automatically.
 
-To rebuild the Windows executable from source, run `Build-Windows-EXE.bat` on Windows (Go 1.27.4 is provisioned automatically by the build script; no system installation required). The executable must be rebuilt after replacing the embedded `launcher/payload` files with this v0.6.9 source.
+To rebuild the Windows executable from source, run `Build-Windows-EXE.bat` on Windows (Go 1.27.4 is provisioned automatically by the build script; no system installation required). The executable must be rebuilt after replacing the embedded `launcher/payload` files with this v0.7.2 source.
 
 ## Automatic updates
 
