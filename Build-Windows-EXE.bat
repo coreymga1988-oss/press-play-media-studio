@@ -7,7 +7,7 @@ rem Local builds default to the version recorded in VERSION.
 if not defined PPA_APP_VERSION (
   if exist "VERSION" for /f "usebackq delims=" %%V in ("VERSION") do set "PPA_APP_VERSION=%%V"
 )
-if not defined PPA_APP_VERSION set "PPA_APP_VERSION=0.7.3"
+if not defined PPA_APP_VERSION set "PPA_APP_VERSION=0.7.5"
 echo Building PressPlayAnime Media Studio version %PPA_APP_VERSION%
 
 rem Use a project-local, pinned Go SDK. No machine-wide Go installation is needed.
@@ -75,7 +75,7 @@ mkdir "build\pyinstaller"
 if errorlevel 1 goto failed
 
 echo Packaging the native Edge WebView2 host directly into launcher\payload (PyInstaller onedir)...
-%BUILD_PY% -m PyInstaller --noconfirm --clean --onedir --windowed --name desktop_host --distpath launcher\payload --workpath build\pyinstaller\work --specpath build\pyinstaller\spec --collect-all webview --collect-all clr_loader --collect-all pythonnet --hidden-import=clr desktop_host.py
+%BUILD_PY% -m PyInstaller --noconfirm --clean --onedir --windowed --icon assets\logo.ico --name desktop_host --distpath launcher\payload --workpath build\pyinstaller\work --specpath build\pyinstaller\spec --collect-all webview --collect-all clr_loader --collect-all pythonnet --hidden-import=clr desktop_host.py
 if errorlevel 1 goto failed
 
 set "HOST_DIST=launcher\payload\desktop_host"
@@ -98,14 +98,18 @@ if not exist "launcher\payload\windows_picker.py" (
 )
 
 echo Verified PyInstaller runtime: %HOST_DIST%\_internal\python313.dll
-echo Building the Go bootstrapper with the complete PyInstaller WebView host embedded...
+echo Generating the Windows executable icon resource...
+%BUILD_PY% scripts\Build-Windows-Icon.py --ico assets\logo.ico --output launcher\appicon_windows_amd64.syso
+if errorlevel 1 goto failed
+
+echo Building the Go bootstrapper with the complete PyInstaller WebView host and PressPlayAnime icon embedded...
 set "GOOS=windows"
 set "GOARCH=amd64"
 set "CGO_ENABLED=0"
 set "GOTOOLCHAIN=local"
 set "GOPROXY=off"
 pushd launcher
-"%GO_EXE%" build -trimpath -ldflags="-s -w -H=windowsgui -X main.appVersion=%PPA_APP_VERSION%" -o ..\PressPlayAnimeMediaStudio.exe launcher.go
+"%GO_EXE%" build -trimpath -ldflags="-s -w -H=windowsgui -X main.appVersion=%PPA_APP_VERSION%" -o ..\PressPlayAnimeMediaStudio.exe .
 if errorlevel 1 (
   popd
   goto failed

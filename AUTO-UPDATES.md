@@ -21,7 +21,7 @@ git tag v0.7.2
 git push origin v0.7.2
 ```
 
-GitHub Actions builds `PressPlayAnimeMediaStudio.exe` on Windows and attaches it (plus a `.sha256` sidecar) to the published release. The updater consumes the exact `PressPlayAnimeMediaStudio.exe` asset name. Future releases must use higher `X.Y.Z` versions, such as `v0.7.3` or `v0.8.0`; do not reuse an already published version number.
+GitHub Actions builds `PressPlayAnimeMediaStudio.exe` on Windows and attaches it (plus a `.sha256` sidecar) to the published release. The updater consumes the exact `PressPlayAnimeMediaStudio.exe` asset name. Future releases must use higher `X.Y.Z` versions, such as `v0.7.6` or `v0.8.0`; do not reuse an already published version number.
 
 The updater calls GitHub's `GET /repos/{owner}/{repo}/releases/latest` endpoint, so draft and prerelease releases are not installed. The asset must include GitHub's SHA-256 digest metadata. The updater rejects an asset without a valid SHA-256 digest rather than installing it without verification.
 

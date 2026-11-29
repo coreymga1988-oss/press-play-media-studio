@@ -1,6 +1,14 @@
-# PressPlayAnime Media Studio v0.7.3 (Windows x64)
+# PressPlayAnime Media Studio v0.7.5 (Windows x64)
 
 A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
+
+## v0.7.5 Admin dashboard visual alignment
+
+The Media Studio desktop shell now follows the attached PressPlayAnime streaming Admin and Business Portal dashboard patterns more closely: the compact rounded navigation card and grouped labels, dark dashboard surfaces, emerald active states and primary actions, lime highlights, muted text, and DM Sans / Bebas Neue / Orbitron typography. The Overview hero and tool panels use the same restrained card treatment as the site admin area. All navigation hooks and media workflows remain unchanged.
+
+## v0.7.4 PressPlayAnime admin theme and application icon
+
+This release applies the same near-black / emerald / lime visual system and DM Sans, Bebas Neue, and Orbitron typography used by the PressPlayAnime streaming and Business Portal admin dashboards. The supplied `assets/logo.ico` is embedded into both the Go launcher and the PyInstaller WebView host, and the same mark is shown in the desktop interface. The native Windows Explorer picker and the existing v0.7.3 import-path repair are retained.
 
 ## v0.7.3 native Windows picker import-path fix
 
@@ -104,7 +112,7 @@ The website must be deployed before using this feature. Configure its private vi
 
 Existing episodes are migrated additively with `seasonNumber` defaulting to Season 1 when unset; edit the season in Admin → Series & Episodes when needed. The website's normal startup migration adds the missing column automatically.
 
-To rebuild the Windows executable from source, run `Build-Windows-EXE.bat` on Windows (Go 1.27.4 is provisioned automatically by the build script; no system installation required). The executable must be rebuilt after replacing the embedded `launcher/payload` files with this v0.7.3 source.
+To rebuild the Windows executable from source, run `Build-Windows-EXE.bat` on Windows (Go 1.27.4 is provisioned automatically by the build script; no system installation required). The executable must be rebuilt after replacing the embedded `launcher/payload` files with this v0.7.4 source.
 
 ## Automatic updates
 

@@ -1,4 +1,4 @@
-PRESSPLAYANIME MEDIA STUDIO - WINDOWS X64 v0.6.9 (NATIVE WEBVIEW2 BUILD)
+PRESSPLAYANIME MEDIA STUDIO - WINDOWS X64 v0.7.5
 
 INSTALL / START
 1. Extract the complete release ZIP to a folder you control.
@@ -6,27 +6,20 @@ INSTALL / START
 3. Run PressPlayAnimeMediaStudio.exe. The application opens in a native Windows window with a title bar and no browser tabs or address bar.
 4. First launch requires internet access while the app installs its private Python 3.13 runtime, application libraries, and FFmpeg/FFprobe. Shaka Packager and the Backblaze B2 CLI are bundled. End users do not need Python or Go.
 
-PICKER RESTORATION
-- Folder dialogs use the Windows Shell folder picker.
-- Source video and executable dialogs use the standard Windows common file dialog.
-- External audio and subtitle dialogs support multi-select.
-- The duplicate /api/browse route remains removed.
-- Structured API errors are shown as readable messages instead of [object Object].
+PRESSPLAYANIME ADMIN DASHBOARD APPEARANCE
+- Dark near-black dashboard surfaces, emerald primary states and actions, lime highlights, and subtle green borders.
+- DM Sans body text, Bebas Neue display headings, and Orbitron section labels, matching the PressPlayAnime Admin and Business Portal dashboards.
+- The supplied logo.ico is used for the Windows launcher and native WebView host.
+
+WINDOWS PICKER
+- All Browse controls use the native Windows Explorer Common Item Dialog (IFileOpenDialog) through windows_picker.py.
+- Folder, video, executable, and multi-select audio/subtitle file dialogs share the same implementation.
+- The extracted application directory is explicitly added to Python's module search path so the embedded Python runtime can import windows_picker.py.
 
 DATA AND SETTINGS
-Keep the PressPlayAnimeMediaStudio_Data folder alongside the executable (or in the configured per-user LocalAppData location). It contains the private Python runtime, installed dependencies, settings, application data, and the extracted PyInstaller WebView host. Do not delete it when updating unless you intentionally want to reset the application.
+Keep the PressPlayAnimeMediaStudio_Data folder alongside the executable (or in the configured per-user LocalAppData location). It contains the private Python runtime, installed dependencies, settings, application data, and extracted WebView host. Do not delete it when updating unless you intentionally want to reset the application.
 
 IMPORTANT
-- Close any older PressPlayAnime Media Studio window before launching this version.
-- If the program reports that another instance is already running, close the existing PressPlayAnime desktop window rather than ending unrelated Python processes.
-- Closing the native window stops app-owned work and closes the local backend and its child processes.
+- Close any older Media Studio window before launching this version.
 - Windows SmartScreen may display an unknown-publisher notice because this executable is not code-signed.
-- The Windows release executable must be rebuilt from this source using Build-Windows-EXE.bat on Windows; the build requires Python 3.13 x64. The build script automatically provisions the verified portable Go 1.27.4 SDK (about 75 MB on first build), so Go does not need to be installed system-wide. PyInstaller writes the WebView host in onedir mode directly into launcher\payload\desktop_host; the Go launcher embeds it from there without a separate copy step.
-
-PressPlayAnime website linking is available in Backblaze Upload. Deploy the website integration first, then pair the desktop app with an Admin or Content-enabled Moderator account. See README.md and CHANGELOG-v0.6.9.md for configuration and workflow details.
-AUTOMATIC UPDATES
-- Updater-enabled GitHub builds check the configured public repository for a newer stable release about once per hour.
-- The complete Windows executable is downloaded in the background and verified against GitHub's SHA-256 release-asset digest.
-- The new executable is installed after you close Media Studio. Active encoding and upload work is not interrupted.
-- Releases are published by pushing semantic-version tags such as v0.7.0. See AUTO-UPDATES.md for details.
-- The existing v0.6.9 executable predates the updater. Install the first updater-enabled GitHub release manually once; later tagged releases update automatically.
+- The Windows release executable must be rebuilt from this source using Build-Windows-EXE.bat on Windows.
