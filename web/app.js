@@ -121,16 +121,24 @@
       return await api(path, { signal: controller.signal });
     } catch (error) {
       if (error?.name === 'AbortError') throw new Error('The Windows selection window took too long to respond. It was cancelled; click Browse again to retry.');
+      if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message || '')) {
+        throw new Error('PressPlayAnime could not reach its local Browse service. Keep the desktop app open and try again. If it keeps happening, close and reopen the app, then check application-startup.log.');
+      }
       throw error;
     } finally { clearTimeout(timer); }
   }
-  async function browse(kind) {
-    const result = await pickerApi(`/api/browse?kind=${encodeURIComponent(kind)}`);
+  function pickerQuery(kind, initialPath = '') {
+    const params = new URLSearchParams({ kind });
+    if (typeof initialPath === 'string' && initialPath.trim()) params.set('initial_path', initialPath.trim());
+    return params.toString();
+  }
+  async function browse(kind, initialPath = '') {
+    const result = await pickerApi(`/api/browse?${pickerQuery(kind, initialPath)}`);
     if (typeof result?.path !== 'string') throw new Error('The Windows picker returned an invalid folder/file path. Please try Browse again.');
     return result.path;
   }
-  async function browseTrackFiles(kind) {
-    const result = await pickerApi(`/api/browse/tracks?kind=${encodeURIComponent(kind)}`);
+  async function browseTrackFiles(kind, initialPath = '') {
+    const result = await pickerApi(`/api/browse/tracks?${pickerQuery(kind, initialPath)}`);
     if (!Array.isArray(result?.paths)) throw new Error('The Windows file picker returned an invalid selection. Please try Browse again.');
     return result.paths.filter(path => typeof path === 'string' && path.trim());
   }
@@ -183,12 +191,13 @@
   $('inputFile').addEventListener('change', () => updateInputSource($('inputFile').value));
   $('inputFile').addEventListener('input', () => updateInputSource($('inputFile').value));
 
-  function bindBrowse(buttonId, kind, targetId, afterSelect = null) {
+  function bindBrowse(buttonId, kind, targetId, afterSelect = null, initialPathProvider = null) {
     const button = $(buttonId);
     button.addEventListener('click', async () => {
       try {
         await withNativePicker(button, async () => {
-          const path = await browse(kind);
+          const initialPath = initialPathProvider ? initialPathProvider() : $(targetId).value;
+          const path = await browse(kind, initialPath);
           if (path) {
             $(targetId).value = path;
             if (afterSelect) afterSelect(path);
@@ -238,15 +247,18 @@
   });
   $('browseInstallRoot').addEventListener('click', async (event) => {
     const button = event.currentTarget;
-    try { await withNativePicker(button, async () => { const path = await browse('folder'); if (path) $('installRoot').value = path; }); }
+    try { await withNativePicker(button, async () => { const path = await browse('folder', $('installRoot').value); if (path) $('installRoot').value = path; }); }
     catch (err) { toast(err.message, true); }
   });
   bindBrowse('browseInput', 'video', 'inputFile', (path) => updateInputSource(path));
-  bindBrowse('browseWork', 'folder', 'workRoot');
-  bindBrowse('browseOutput', 'folder', 'outputRoot');
-  bindBrowse('browseSettingsWork', 'folder', 'settingsWorkRoot');
-  bindBrowse('browseSettingsOutput', 'folder', 'settingsOutputRoot');
-  bindBrowse('browseB2Source', 'folder', 'b2Source', () => invalidateB2Preview());
+  // These fields are two views of the same saved settings. Keep them in sync
+  // after any Browse action so currentSettingsFromForm cannot prefer a stale
+  // value from the other page when the user starts an encode or saves settings.
+  bindBrowse('browseWork', 'folder', 'workRoot', (path) => { $('settingsWorkRoot').value = path; });
+  bindBrowse('browseOutput', 'folder', 'outputRoot', (path) => { $('settingsOutputRoot').value = path; });
+  bindBrowse('browseSettingsWork', 'folder', 'settingsWorkRoot', (path) => { $('workRoot').value = path; });
+  bindBrowse('browseSettingsOutput', 'folder', 'settingsOutputRoot', (path) => { $('outputRoot').value = path; });
+  bindBrowse('browseB2Source', 'folder', 'b2Source', () => invalidateB2Preview(), () => $('b2Source').value.trim() || $('outputRoot').value.trim() || $('inputFile').value.trim());
 
   async function refreshDependencies() {
     $('dependencyList').innerHTML = '<div class="loading-row">Checking configured executable paths…</div>';
@@ -270,7 +282,7 @@
         <div class="dep-path">${escapeHtml(dep.path || 'No executable path configured')}</div>
         ${dep.version ? `<div class="dep-version">${escapeHtml(dep.version)}</div>` : ''}
         <div class="dep-actions">
-          <button class="btn btn-secondary" data-dep-browse="${key}">Browse executable</button>
+          <button type="button" class="btn btn-secondary" data-dep-browse="${key}" data-dep-path="${escapeHtml(dep.path || '')}">Browse executable</button>
           <button class="btn btn-secondary" data-dep-test="${key}">Test</button>
           ${isFfprobe ? '<button class="btn btn-secondary" data-dep-install="ffmpeg">Install FFmpeg + FFprobe bundle</button>' : `<button class="btn btn-primary" data-dep-install="${escapeHtml(dep.install_id)}">${dep.exists ? 'Reinstall / update' : 'Download & install'}</button>`}
         </div>
@@ -281,7 +293,7 @@
     container.querySelectorAll('[data-dep-browse]').forEach(button => button.addEventListener('click', async () => {
       try {
         await withNativePicker(button, async () => {
-          const path = await browse('executable');
+          const path = await browse('executable', button.dataset.depPath || '');
           if (path) {
             const dep = button.dataset.depBrowse;
             const values = currentSettingsFromForm();
@@ -363,7 +375,8 @@
   }
   $('addExternalAudio').addEventListener('click', async (event) => {
     try { await withNativePicker(event.currentTarget, async () => {
-      const paths = (await browseTrackFiles('audio')).filter(path => typeof path === 'string' && path.trim());
+      const startPath = state.externalAudioTracks[0]?.path || $('inputFile').value.trim();
+      const paths = (await browseTrackFiles('audio', startPath)).filter(path => typeof path === 'string' && path.trim());
       const known = new Set(state.externalAudioTracks.map(x => x.path.toLowerCase()));
       for (const path of paths) if (!known.has(path.toLowerCase())) {
         state.externalAudioTracks.push({ path, name: fileStem(path), language: '' }); known.add(path.toLowerCase());
@@ -374,7 +387,8 @@
   });
   $('addExternalSubtitles').addEventListener('click', async (event) => {
     try { await withNativePicker(event.currentTarget, async () => {
-      const paths = (await browseTrackFiles('subtitle')).filter(path => typeof path === 'string' && path.trim());
+      const startPath = state.externalSubtitleTracks[0]?.path || $('inputFile').value.trim();
+      const paths = (await browseTrackFiles('subtitle', startPath)).filter(path => typeof path === 'string' && path.trim());
       const known = new Set(state.externalSubtitleTracks.map(x => x.path.toLowerCase()));
       for (const path of paths) if (!known.has(path.toLowerCase())) {
         state.externalSubtitleTracks.push({ path, name: fileStem(path), language: '' }); known.add(path.toLowerCase());

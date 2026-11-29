@@ -384,170 +384,34 @@ def _run_native_picker(dialog_call: Callable[[], Any]) -> Any:
     finally:
         NATIVE_PICKER_LOCK.release()
 
-def _native_dialog(kind: str) -> str:
-    """Use Windows' built-in common dialogs without requiring Tcl/Tk."""
+def _native_dialog(kind: str, initial_path: str | None = None) -> str:
+    """Open every single-item Browse action in the shared Explorer picker."""
     if os.name != "nt":
         raise HTTPException(400, "Native file browsing is supported by the Windows build.")
+    from windows_picker import PickerError, select_path
 
-    import ctypes
-    from ctypes import wintypes
-
-    if kind == "folder":
-        class BROWSEINFOW(ctypes.Structure):
-            _fields_ = [
-                ("hwndOwner", wintypes.HWND),
-                ("pidlRoot", ctypes.c_void_p),
-                ("pszDisplayName", wintypes.LPWSTR),
-                ("lpszTitle", wintypes.LPCWSTR),
-                ("ulFlags", wintypes.UINT),
-                ("lpfn", ctypes.c_void_p),
-                ("lParam", ctypes.c_ssize_t),
-                ("iImage", ctypes.c_int),
-            ]
-
-        display_name = ctypes.create_unicode_buffer(32768)
-        info = BROWSEINFOW()
-        info.pszDisplayName = ctypes.cast(display_name, wintypes.LPWSTR)
-        info.lpszTitle = "Choose a folder"
-        info.ulFlags = 0x0001 | 0x0040  # BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
-        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
-        ole32 = ctypes.WinDLL("ole32", use_last_error=True)
-        shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
-        shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
-        shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
-        shell32.SHGetPathFromIDListW.restype = wintypes.BOOL
-        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
-        pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
-        if not pidl:
-            return ""
-        try:
-            path_buffer = ctypes.create_unicode_buffer(32768)
-            if not shell32.SHGetPathFromIDListW(ctypes.c_void_p(pidl), path_buffer):
-                return ""
-            return path_buffer.value
-        finally:
-            ole32.CoTaskMemFree(ctypes.c_void_p(pidl))
-
-    if kind not in {"video", "executable"}:
-        raise HTTPException(400, "Unknown file picker type.")
-
-    class OPENFILENAMEW(ctypes.Structure):
-        _fields_ = [
-            ("lStructSize", wintypes.DWORD),
-            ("hwndOwner", wintypes.HWND),
-            ("hInstance", wintypes.HINSTANCE),
-            ("lpstrFilter", wintypes.LPCWSTR),
-            ("lpstrCustomFilter", wintypes.LPWSTR),
-            ("nMaxCustFilter", wintypes.DWORD),
-            ("nFilterIndex", wintypes.DWORD),
-            ("lpstrFile", wintypes.LPWSTR),
-            ("nMaxFile", wintypes.DWORD),
-            ("lpstrFileTitle", wintypes.LPWSTR),
-            ("nMaxFileTitle", wintypes.DWORD),
-            ("lpstrInitialDir", wintypes.LPCWSTR),
-            ("lpstrTitle", wintypes.LPCWSTR),
-            ("Flags", wintypes.DWORD),
-            ("nFileOffset", wintypes.WORD),
-            ("nFileExtension", wintypes.WORD),
-            ("lpstrDefExt", wintypes.LPCWSTR),
-            ("lCustData", ctypes.c_ssize_t),
-            ("lpfnHook", ctypes.c_void_p),
-            ("lpTemplateName", wintypes.LPCWSTR),
-            ("pvReserved", ctypes.c_void_p),
-            ("dwReserved", wintypes.DWORD),
-            ("FlagsEx", wintypes.DWORD),
-        ]
-
-    file_buffer = ctypes.create_unicode_buffer(32768)
-    if kind == "video":
-        filters = "Video files\0*.mkv;*.mp4;*.mov;*.m4v;*.avi;*.ts;*.webm;*.wmv;*.mpg;*.mpeg\0All files\0*.*\0\0"
-        title = "Choose a source video"
-    else:
-        filters = "Windows executables\0*.exe;*.cmd;*.bat\0All files\0*.*\0\0"
-        title = "Choose an executable"
-    ofn = OPENFILENAMEW()
-    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
-    ofn.lpstrFilter = filters
-    ofn.lpstrFile = ctypes.cast(file_buffer, wintypes.LPWSTR)
-    ofn.nMaxFile = len(file_buffer)
-    ofn.lpstrTitle = title
-    ofn.Flags = 0x00001000 | 0x00000800 | 0x00080000  # FILEMUSTEXIST | PATHMUSTEXIST | EXPLORER
-    comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
-    comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
-    comdlg32.GetOpenFileNameW.restype = wintypes.BOOL
-    if comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
-        return file_buffer.value
-    error = ctypes.get_last_error()
-    if error:
-        raise HTTPException(500, f"Windows file picker failed (error {error}).")
-    return ""
+    try:
+        return select_path(kind, initial_path=initial_path)
+    except PickerError as exc:
+        raise HTTPException(500, f"The Windows Explorer picker failed: {exc}") from exc
 
 
-def _native_multi_file_dialog(kind: str) -> list[str]:
-    """Open the standard Windows multi-select file picker for external tracks."""
+
+
+
+def _native_multi_file_dialog(kind: str, initial_path: str | None = None) -> list[str]:
+    """Open external audio/subtitle multi-select in the same Explorer picker."""
     if os.name != "nt":
         raise HTTPException(400, "Native file browsing is supported by the Windows build.")
-    if kind not in {"audio", "subtitle"}:
-        raise HTTPException(400, "Unknown external track picker type.")
+    from windows_picker import PickerError, select_files
 
-    import ctypes
-    from ctypes import wintypes
+    try:
+        return select_files(kind, initial_path=initial_path)
+    except PickerError as exc:
+        raise HTTPException(500, f"The Windows Explorer picker failed: {exc}") from exc
 
-    class OPENFILENAMEW(ctypes.Structure):
-        _fields_ = [
-            ("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND),
-            ("hInstance", wintypes.HINSTANCE), ("lpstrFilter", wintypes.LPCWSTR),
-            ("lpstrCustomFilter", wintypes.LPWSTR), ("nMaxCustFilter", wintypes.DWORD),
-            ("nFilterIndex", wintypes.DWORD), ("lpstrFile", wintypes.LPWSTR),
-            ("nMaxFile", wintypes.DWORD), ("lpstrFileTitle", wintypes.LPWSTR),
-            ("nMaxFileTitle", wintypes.DWORD), ("lpstrInitialDir", wintypes.LPCWSTR),
-            ("lpstrTitle", wintypes.LPCWSTR), ("Flags", wintypes.DWORD),
-            ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD),
-            ("lpstrDefExt", wintypes.LPCWSTR), ("lCustData", ctypes.c_ssize_t),
-            ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", wintypes.LPCWSTR),
-            ("pvReserved", ctypes.c_void_p), ("dwReserved", wintypes.DWORD),
-            ("FlagsEx", wintypes.DWORD),
-        ]
 
-    if kind == "audio":
-        filters = (
-            "Audio files\0*.m4a;*.aac;*.mp3;*.wav;*.flac;*.ogg;*.opus;*.mka;*.mp4;*.mkv;*.mov;*.ac3;*.eac3;*.dts;*.aiff;*.aif;*.wma;*.caf;*.amr\0"
-            "All files\0*.*\0\0"
-        )
-        title = "Choose external audio track(s)"
-    else:
-        filters = (
-            "Text subtitle files\0*.srt;*.ass;*.ssa;*.vtt\0"
-            "All files\0*.*\0\0"
-        )
-        title = "Choose external subtitle file(s)"
 
-    # OFN_ALLOWMULTISELECT expects a buffer large enough for a directory plus
-    # all selected file names. OFN_EXPLORER returns them as NUL-separated text.
-    file_buffer = ctypes.create_unicode_buffer(65536)
-    ofn = OPENFILENAMEW()
-    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
-    ofn.lpstrFilter = filters
-    ofn.lpstrFile = ctypes.cast(file_buffer, wintypes.LPWSTR)
-    ofn.nMaxFile = len(file_buffer)
-    ofn.lpstrTitle = title
-    ofn.Flags = 0x00001000 | 0x00000800 | 0x00080000 | 0x00000200  # FILEMUSTEXIST | PATHMUSTEXIST | EXPLORER | ALLOWMULTISELECT
-    comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
-    comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
-    comdlg32.GetOpenFileNameW.restype = wintypes.BOOL
-    if not comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
-        error = ctypes.get_last_error()
-        if error:
-            raise HTTPException(500, f"Windows file picker failed (error {error}).")
-        return []
-
-    parts = [part for part in file_buffer[:].split("\0") if part]
-    if not parts:
-        return []
-    if len(parts) == 1:
-        return [parts[0]]
-    folder, names = parts[0], parts[1:]
-    return [os.path.join(folder, name) for name in names]
 
 def _log_picker_event(message: str) -> None:
     try:
@@ -558,12 +422,17 @@ def _log_picker_event(message: str) -> None:
 
 
 @app.get("/api/browse")
-def browse(kind: str = "folder"):
+def browse(kind: str = "folder", initial_path: str = ""):
     if kind not in {"folder", "video", "executable"}:
         raise HTTPException(400, "Unsupported browse type.")
-    _log_picker_event(f"Native picker requested: {kind}")
+    if len(initial_path) > 32768 or "\x00" in initial_path:
+        raise HTTPException(400, "The starting path is invalid or too long.")
+    _log_picker_event(f"Native picker requested: {kind}; has_start_path={bool(initial_path.strip())}")
     try:
-        path = _run_native_picker(lambda: _native_dialog(kind))
+        if initial_path.strip():
+            path = _run_native_picker(lambda: _native_dialog(kind, initial_path))
+        else:
+            path = _run_native_picker(lambda: _native_dialog(kind))
         _log_picker_event(f"Native picker completed: {kind}; selected={bool(path)}")
         return {"path": path}
     except HTTPException as exc:
@@ -575,12 +444,17 @@ def browse(kind: str = "folder"):
 
 
 @app.get("/api/browse/tracks")
-def browse_tracks(kind: str = "audio"):
+def browse_tracks(kind: str = "audio", initial_path: str = ""):
     if kind not in {"audio", "subtitle"}:
         raise HTTPException(400, "Unsupported external track type.")
-    _log_picker_event(f"Native multi-file picker requested: {kind}")
+    if len(initial_path) > 32768 or "\x00" in initial_path:
+        raise HTTPException(400, "The starting path is invalid or too long.")
+    _log_picker_event(f"Native multi-file picker requested: {kind}; has_start_path={bool(initial_path.strip())}")
     try:
-        paths = _run_native_picker(lambda: _native_multi_file_dialog(kind))
+        if initial_path.strip():
+            paths = _run_native_picker(lambda: _native_multi_file_dialog(kind, initial_path))
+        else:
+            paths = _run_native_picker(lambda: _native_multi_file_dialog(kind))
         _log_picker_event(f"Native multi-file picker completed: {kind}; selected={len(paths)}")
         return {"paths": paths}
     except HTTPException as exc:

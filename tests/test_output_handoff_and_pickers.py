@@ -80,16 +80,17 @@ class NativePickerTests(unittest.TestCase):
         js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertEqual(js.count("bindBrowse('browseB2Source'"), 1)
         self.assertNotIn("$('browseB2Source').addEventListener", js)
-        self.assertIn("bindBrowse('browseB2Source', 'folder', 'b2Source', () => invalidateB2Preview())", js)
+        self.assertIn("bindBrowse('browseB2Source', 'folder', 'b2Source', () => invalidateB2Preview(), () => $('b2Source').value.trim() || $('outputRoot').value.trim() || $('inputFile').value.trim())", js)
 
     def test_all_frontend_picker_calls_use_the_single_flight_guard(self):
         js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn("let nativePickerBusy = false", js)
         self.assertIn("if (nativePickerBusy)", js)
         self.assertIn("A file or folder selection window is already opening", js)
-        self.assertIn("pickerApi(`/api/browse?kind=", js)
-        self.assertIn("await withNativePicker(button, async () => {\n          const path = await browse('executable')", js)
-        self.assertIn("withNativePicker(event.currentTarget, async () => {\n      const paths = (await browseTrackFiles('audio')).filter(path => typeof path === 'string' && path.trim())", js)
+        self.assertIn("pickerApi(`/api/browse?${pickerQuery(kind, initialPath)}`)", js)
+        self.assertIn("await withNativePicker(button, async () => {\n          const path = await browse('executable', button.dataset.depPath || '')", js)
+        self.assertIn("state.externalAudioTracks[0]?.path || $('inputFile').value.trim()", js)
+        self.assertIn("browseTrackFiles('audio', startPath)", js)
 
 
 if __name__ == "__main__":

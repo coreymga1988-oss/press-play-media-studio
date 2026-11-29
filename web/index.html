@@ -6,8 +6,8 @@
   <meta name="local-app-token" content="__LOCAL_APP_TOKEN__">
   <meta name="color-scheme" content="dark">
   <title>PressPlayAnime Media Studio</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.6.9">
-  <script src="/static/app.js?v=0.6.9" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=0.6.9-picker1">
+  <script src="/static/app.js?v=0.6.9-picker1" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -57,9 +57,9 @@
         <div class="two-col">
           <div class="panel">
             <div class="panel-head"><div><div class="eyebrow">STEP 01</div><h3>Source & folders</h3></div><span class="step-mark">1</span></div>
-            <div class="field"><label for="inputFile">Input video</label><div class="input-action"><input id="inputFile" placeholder="Choose a source video file…"><button class="btn btn-secondary" id="browseInput">Browse</button></div><div class="help">Select the source file to inspect and encode. Avoid commas in the file path for compatibility with the current packager descriptor.</div></div>
-            <div class="field"><label for="workRoot">Working directory</label><div class="input-action"><input id="workRoot" placeholder="Choose a temporary work folder…"><button class="btn btn-secondary" id="browseWork">Browse</button></div><div class="help">Temporary video, audio, and subtitle files are stored in a separate per-run folder under this location.</div></div>
-            <div class="field"><label for="outputRoot">Output directory</label><div class="input-action"><input id="outputRoot" placeholder="Choose a finished output folder…"><button class="btn btn-secondary" id="browseOutput">Browse</button></div><div class="help">The finished HLS/DASH package is written directly into this folder. Choose or create an empty folder.</div></div>
+            <div class="field"><label for="inputFile">Input video</label><div class="input-action"><input id="inputFile" placeholder="Choose a source video file…"><button type="button" class="btn btn-secondary" id="browseInput">Browse</button></div><div class="help">Select the source file to inspect and encode. Avoid commas in the file path for compatibility with the current packager descriptor.</div></div>
+            <div class="field"><label for="workRoot">Working directory</label><div class="input-action"><input id="workRoot" placeholder="Choose a temporary work folder…"><button type="button" class="btn btn-secondary" id="browseWork">Browse</button></div><div class="help">Temporary video, audio, and subtitle files are stored in a separate per-run folder under this location.</div></div>
+            <div class="field"><label for="outputRoot">Output directory</label><div class="input-action"><input id="outputRoot" placeholder="Choose a finished output folder…"><button type="button" class="btn btn-secondary" id="browseOutput">Browse</button></div><div class="help">The finished HLS/DASH package is written directly into this folder. Choose or create an empty folder.</div></div>
             <div class="actions"><button class="btn btn-primary" id="inspectSource">Inspect source <span>→</span></button></div>
           </div>
           <div class="panel source-panel" id="sourceSummary"><div class="empty-state"><div class="empty-symbol">⌕</div><strong>Source not inspected</strong><span>Choose a video and select Inspect source to detect its streams and resolution.</span></div></div>
@@ -72,13 +72,13 @@
             <div>
               <h4>Audio tracks</h4>
               <div id="audioTracks"></div>
-              <div class="track-external-actions"><button class="btn btn-secondary" id="addExternalAudio">＋ Add external audio files</button><span class="help">Add separate audio files as additional selectable language or soundtrack tracks.</span></div>
+              <div class="track-external-actions"><button type="button" class="btn btn-secondary" id="addExternalAudio">＋ Add external audio files</button><span class="help">Add separate audio files as additional selectable language or soundtrack tracks.</span></div>
               <div id="externalAudioTracks"></div>
             </div>
             <div>
               <h4>Subtitle tracks</h4>
               <div id="subtitleTracks"></div>
-              <div class="track-external-actions"><button class="btn btn-secondary" id="addExternalSubtitles">＋ Add external subtitle files</button><span class="help">Supports SRT, ASS/SSA, and WebVTT files.</span></div>
+              <div class="track-external-actions"><button type="button" class="btn btn-secondary" id="addExternalSubtitles">＋ Add external subtitle files</button><span class="help">Supports SRT, ASS/SSA, and WebVTT files.</span></div>
               <div id="externalSubtitleTracks"></div>
               <div id="subtitleDiagnostics"></div>
             </div>
@@ -118,7 +118,7 @@
         <div class="two-col">
           <div class="panel">
             <div class="panel-head"><div><div class="eyebrow">STEP 01</div><h3>Choose local source</h3></div><span class="step-mark">1</span></div>
-            <div class="field"><label for="b2Source">Folder to upload</label><div class="input-action"><input id="b2Source" placeholder="Select the folder to synchronize…"><button class="btn btn-secondary" id="browseB2Source">Browse</button></div></div>
+            <div class="field"><label for="b2Source">Folder to upload</label><div class="input-action"><input id="b2Source" placeholder="Select the folder to synchronize…"><button type="button" class="btn btn-secondary" id="browseB2Source">Browse</button></div></div>
             <div class="field"><label for="b2Destination">Destination folder inside the bucket</label><input id="b2Destination" placeholder="Anime/Series Name/Season 01"><div class="help">This becomes a folder-like object prefix in your selected bucket.</div></div>
             <div class="field"><label for="b2Bucket">Destination bucket</label><select id="b2Bucket" disabled><option value="">Authorize first to load buckets</option></select></div>
             <div class="divider"></div>
@@ -145,15 +145,15 @@
         <div class="page-intro"><div class="eyebrow">PREFERENCES & TOOLS</div><h2>Application settings</h2><p>Save your folder preferences, configure executable locations, or install missing tools directly into a managed folder.</p></div>
         <div class="panel">
           <div class="panel-head"><div><div class="eyebrow">DEPENDENCY MANAGER</div><h3>Required tools</h3><p class="muted small">PressPlayAnime Media Studio can download and configure these dependencies for you.</p></div><button class="btn btn-secondary" id="refreshDependencies">Check again ↻</button></div>
-          <div class="field"><label for="installRoot">Managed installation folder</label><div class="input-action"><input id="installRoot" placeholder="%LOCALAPPDATA%\PressPlayAnimeMediaStudio\tools"><button class="btn btn-secondary" id="browseInstallRoot">Browse</button></div><div class="help">New downloads are installed into subfolders here. Changing this folder affects future installs, not already-installed tools.</div></div>
+          <div class="field"><label for="installRoot">Managed installation folder</label><div class="input-action"><input id="installRoot" placeholder="%LOCALAPPDATA%\PressPlayAnimeMediaStudio\tools"><button type="button" class="btn btn-secondary" id="browseInstallRoot">Browse</button></div><div class="help">New downloads are installed into subfolders here. Changing this folder affects future installs, not already-installed tools.</div></div>
           <div id="dependencyList" class="dependency-list"><div class="loading-row">Checking configured executable paths…</div></div>
           <div class="panel hidden" id="dependencyJobPanel" style="margin-top:14px;background:#0e1728"><div class="panel-head"><div><div class="eyebrow">DEPENDENCY INSTALLER</div><h3>Download & installation progress</h3></div><span class="status-badge" id="dependencyJobStatus">Queued</span></div><div id="dependencyJobMount"></div></div>
           <div class="actions spread"><span class="muted small" id="dependencyMessage">Paths are saved locally in your Windows user profile.</span><button class="btn btn-primary" id="saveSettings">Save settings</button></div>
         </div>
         <div class="panel">
           <div class="panel-head"><div><div class="eyebrow">DEFAULT LOCATIONS</div><h3>Working folders</h3></div></div>
-          <div class="field"><label for="settingsWorkRoot">Default working directory</label><div class="input-action"><input id="settingsWorkRoot"><button class="btn btn-secondary" id="browseSettingsWork">Browse</button></div></div>
-          <div class="field"><label for="settingsOutputRoot">Default output directory</label><div class="input-action"><input id="settingsOutputRoot"><button class="btn btn-secondary" id="browseSettingsOutput">Browse</button></div></div>
+          <div class="field"><label for="settingsWorkRoot">Default working directory</label><div class="input-action"><input id="settingsWorkRoot"><button type="button" class="btn btn-secondary" id="browseSettingsWork">Browse</button></div></div>
+          <div class="field"><label for="settingsOutputRoot">Default output directory</label><div class="input-action"><input id="settingsOutputRoot"><button type="button" class="btn btn-secondary" id="browseSettingsOutput">Browse</button></div></div>
           <div class="actions"><button class="btn btn-primary" id="saveFolders">Save folder preferences</button></div>
         </div>
         <div class="notice notice-soft"><span class="notice-icon">ⓘ</span><div><strong>Download safety</strong><p>Installers use fixed upstream HTTPS sources and verify SHA-256 where the publisher provides a checksum. An update is staged and tested before replacing the current tool. FFmpeg and FFprobe are installed as one package.</p></div></div>
