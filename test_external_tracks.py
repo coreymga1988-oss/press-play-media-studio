@@ -10,6 +10,7 @@ class ExternalTrackTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = (ROOT / "app.py").read_text(encoding="utf-8")
         cls.picker = (ROOT / "windows_picker.py").read_text(encoding="utf-8")
+        cls.picker = (ROOT / "windows_picker.py").read_text(encoding="utf-8")
         cls.js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         cls.html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
         cls.ps = (ROOT / "scripts" / "PressPlayAnime-Encoder.ps1").read_text(encoding="utf-8-sig")
