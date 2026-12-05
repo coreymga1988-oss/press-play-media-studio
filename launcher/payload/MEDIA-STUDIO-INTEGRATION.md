@@ -1,4 +1,4 @@
-# Media Studio v0.7.10 — shutdown and update lifecycle
+# Media Studio v0.7.11 — bootstrap loading screen visual alignment
 
 Normal native-window close requests are intercepted and presented as a full-screen shutdown page. The backend publishes cleanup status, stops every managed child process, cleans temporary B2 authorization sessions, restores power policy, and only then signals the WebView host that it may close. The Go supervisor verifies backend and host process exit before invoking the staged updater.
 
