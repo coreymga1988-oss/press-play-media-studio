@@ -83,6 +83,7 @@ else:
 
 CONFIG_FILE = APP_DATA / "settings.json"
 CONNECTION_FILE = APP_DATA / "pressplay-connection.json"
+PENDING_SUBTITLE_FILE = APP_DATA / "pressplay-pending-subtitle.json"
 RUNTIME_ROOT = APP_DATA / "runtime"
 APP_DATA.mkdir(parents=True, exist_ok=True)
 RUNTIME_ROOT.mkdir(parents=True, exist_ok=True)
@@ -404,6 +405,16 @@ class PressPlayCreateEpisodePayload(BaseModel):
     episode_number: int = Field(ge=1, le=100000)
 
 
+class PressPlaySubtitleUploadPayload(BaseModel):
+    episode_id: str = Field(min_length=1, max_length=128)
+    file_path: str = Field(min_length=1, max_length=32768)
+    language: str = Field(default="eng", min_length=3, max_length=3)
+
+
+class PressPlaySubtitleAttachPayload(BaseModel):
+    episode_id: str = Field(default="", max_length=128)
+
+
 class BrowserClientPayload(BaseModel):
     client_id: str = Field(min_length=12, max_length=128)
     page_id: str = Field(min_length=12, max_length=128)
@@ -448,7 +459,7 @@ def _log_picker_event(message: str) -> None:
 
 @app.get("/api/browse")
 def browse(kind: str = "folder", initial_path: str = ""):
-    if kind not in {"folder", "video", "executable"}:
+    if kind not in {"folder", "video", "executable", "ass-subtitle"}:
         raise HTTPException(400, "Unsupported browse type.")
     if len(initial_path) > 32768 or "\x00" in initial_path:
         raise HTTPException(400, "The starting path is invalid or too long.")
@@ -847,6 +858,180 @@ def pressplay_create_episode(payload: PressPlayCreateEpisodePayload):
     if not isinstance(episode, dict) or not episode.get("id"):
         raise HTTPException(502, "PressPlayAnime created the episode but returned an invalid catalog record. Refresh the catalog before continuing.")
     return {"created": True, "episode": episode}
+
+
+def _save_pending_pressplay_subtitle(record: dict[str, Any] | None) -> None:
+    if record is None:
+        PENDING_SUBTITLE_FILE.unlink(missing_ok=True)
+        return
+    temporary = PENDING_SUBTITLE_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    try:
+        os.chmod(temporary, 0o600)
+    except OSError:
+        pass
+    os.replace(temporary, PENDING_SUBTITLE_FILE)
+    try:
+        os.chmod(PENDING_SUBTITLE_FILE, 0o600)
+    except OSError:
+        pass
+
+
+def _load_pending_pressplay_subtitle() -> dict[str, Any] | None:
+    try:
+        value = json.loads(PENDING_SUBTITLE_FILE.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _attach_pending_pressplay_subtitle(connection: dict[str, Any], pending: dict[str, Any]) -> dict[str, Any]:
+    result = _pressplay_request(
+        str(connection["api_url"]),
+        "/api/media-studio/episodes/subtitle/attach",
+        "POST",
+        token=str(connection["token"]),
+        body={
+            "episodeId": str(pending["episode_id"]),
+            "key": str(pending["key"]),
+            "language": str(pending.get("language") or "eng"),
+        },
+        timeout=45,
+    )
+    if not result.get("attached"):
+        raise HTTPException(502, "The subtitle file uploaded, but PressPlayAnime did not confirm the episode attachment. Retry the attachment.")
+    _save_pending_pressplay_subtitle(None)
+    return result
+
+
+@app.post("/api/pressplay/subtitles/upload")
+def pressplay_upload_subtitle(payload: PressPlaySubtitleUploadPayload):
+    connection = _current_pressplay_connection()
+    if not connection:
+        raise HTTPException(401, "Connect Media Studio to your PressPlayAnime website first.")
+    file_path = Path(_expand_path(payload.file_path)).expanduser()
+    if not file_path.is_file():
+        raise HTTPException(400, f"The selected subtitle file could not be found: {file_path}")
+    extension = file_path.suffix.lower()
+    if extension not in {".ass", ".ssa"}:
+        raise HTTPException(400, "Select an original .ass or .ssa subtitle file. SRT and WebVTT are not accepted for this episode subtitle attachment.")
+    try:
+        file_size = file_path.stat().st_size
+    except OSError as exc:
+        raise HTTPException(400, f"Could not read the selected subtitle file: {exc}") from exc
+    if file_size <= 0:
+        raise HTTPException(400, "The selected subtitle file is empty.")
+    if file_size > 25 * 1024 * 1024:
+        raise HTTPException(413, "ASS/SSA subtitle files must be 25 MB or smaller.")
+    language = payload.language.strip().lower()
+    if not re.fullmatch(r"[a-z]{3}", language):
+        raise HTTPException(400, "Choose a supported three-letter subtitle language code, such as eng or jpn.")
+    # Match the website's existing UploadField MIME mapping for ASS/SSA.
+    # The exact same content type is used when requesting and performing the signed PUT.
+    content_type = "text/plain"
+    existing_pending = _load_pending_pressplay_subtitle()
+    if existing_pending and str(existing_pending.get("episode_id") or "") != payload.episode_id:
+        raise HTTPException(
+            409,
+            "A previous ASS/SSA upload is waiting to be attached to another episode. Select that episode and retry its attachment before uploading a different subtitle.",
+        )
+    try:
+        original_bytes = file_path.read_bytes()
+    except OSError as exc:
+        raise HTTPException(400, f"Could not read the selected subtitle file: {exc}") from exc
+    if len(original_bytes) != file_size:
+        raise HTTPException(409, "The subtitle file changed while it was being read. Select it again and retry.")
+
+    signed = _pressplay_request(
+        str(connection["api_url"]),
+        "/api/media-studio/episodes/subtitle/presign",
+        "POST",
+        token=str(connection["token"]),
+        body={"episodeId": payload.episode_id, "filename": file_path.name, "contentType": content_type, "sizeBytes": len(original_bytes)},
+        timeout=30,
+    )
+    upload_url = str(signed.get("uploadUrl") or "")
+    key = str(signed.get("key") or "")
+    parsed_upload = urllib.parse.urlsplit(upload_url)
+    if not key or not upload_url or parsed_upload.scheme != "https":
+        raise HTTPException(502, "PressPlayAnime returned an invalid secure subtitle upload destination.")
+    put_request = urllib.request.Request(
+        upload_url,
+        data=original_bytes,
+        headers={"Content-Type": content_type, "Content-Length": str(len(original_bytes))},
+        method="PUT",
+    )
+    try:
+        with urllib.request.urlopen(put_request, timeout=90) as response:
+            if response.status not in {200, 201, 204}:
+                raise HTTPException(502, f"Backblaze returned HTTP {response.status} while uploading the subtitle.")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(2048).decode("utf-8", errors="replace")
+        raise HTTPException(502, f"Private subtitle upload failed (HTTP {exc.code}). {detail[:400]}") from exc
+    except urllib.error.URLError as exc:
+        raise HTTPException(502, f"Could not reach the private subtitle upload destination: {getattr(exc, 'reason', exc)}") from exc
+
+    pending = {
+        "episode_id": payload.episode_id,
+        "key": key,
+        "language": language,
+        "filename": file_path.name,
+        "uploaded_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _save_pending_pressplay_subtitle(pending)
+    try:
+        attached = _attach_pending_pressplay_subtitle(connection, pending)
+        return {
+            "uploaded": True, "attached": True, "episode_id": payload.episode_id,
+            "key": key, "subtitle_url": attached.get("subtitleUrl") or key,
+            "subtitle_language": attached.get("subtitleLanguage") or language,
+            "filename": file_path.name,
+        }
+    except HTTPException as exc:
+        # Do not throw away the completed upload. Keep a retry record so the user
+        # can attach it after a brief API/permission/storage verification problem.
+        return {
+            "uploaded": True, "attached": False, "episode_id": payload.episode_id,
+            "key": key, "subtitle_language": language, "filename": file_path.name,
+            "message": str(exc.detail),
+        }
+
+
+@app.get("/api/pressplay/subtitles/pending")
+def pressplay_pending_subtitle():
+    pending = _load_pending_pressplay_subtitle()
+    if not pending:
+        return {"pending": False}
+    return {
+        "pending": True,
+        "episode_id": str(pending.get("episode_id") or ""),
+        "key": str(pending.get("key") or ""),
+        "language": str(pending.get("language") or "eng"),
+        "filename": str(pending.get("filename") or ""),
+    }
+
+
+@app.post("/api/pressplay/subtitles/attach")
+def pressplay_attach_subtitle(payload: PressPlaySubtitleAttachPayload):
+    connection = _current_pressplay_connection()
+    if not connection:
+        raise HTTPException(401, "Connect Media Studio to your PressPlayAnime website first.")
+    pending = _load_pending_pressplay_subtitle()
+    if not pending:
+        raise HTTPException(404, "There is no uploaded ASS/SSA subtitle waiting to be attached. Upload the subtitle first.")
+    requested_episode_id = payload.episode_id.strip()
+    if requested_episode_id and requested_episode_id != str(pending.get("episode_id") or ""):
+        raise HTTPException(409, "The pending subtitle belongs to a different episode. Select that episode or upload the subtitle again.")
+    try:
+        result = _attach_pending_pressplay_subtitle(connection, pending)
+    except HTTPException as exc:
+        raise HTTPException(exc.status_code, f"The subtitle is uploaded but not attached yet: {exc.detail}") from exc
+    return {
+        "attached": True,
+        "episode_id": result.get("episodeId") or pending.get("episode_id"),
+        "subtitle_url": result.get("subtitleUrl") or pending.get("key"),
+        "subtitle_language": result.get("subtitleLanguage") or pending.get("language") or "eng",
+    }
 
 
 @app.post("/api/pressplay/publish")

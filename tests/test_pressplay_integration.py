@@ -67,6 +67,88 @@ class PressPlayIntegrationTests(unittest.TestCase):
             self.assertIn("/api/media-studio/episodes/create", backend_source)
             self.assertIn("scopes.has('episode:create')", backend_source)
 
+    def test_ass_upload_keeps_original_bytes_and_attaches_language(self):
+        from unittest.mock import MagicMock, patch
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as temp:
+            subtitle = Path(temp) / "episode.ass"
+            original = b"[Script Info]\r\nTitle: original\r\n[V4+ Styles]\r\n"
+            subtitle.write_bytes(original)
+            pending_file = Path(temp) / "pending-subtitle.json"
+            calls = []
+            def site_request(api_url, path, method="GET", token="", body=None, timeout=25):
+                calls.append((api_url, path, method, token, body, timeout))
+                if path.endswith("/presign"):
+                    return {"key": "episodes/my-show/s01e01/subtitles.ass", "uploadUrl": "https://upload.example/signed"}
+                return {"attached": True, "episodeId": "episode-1", "subtitleUrl": "episodes/my-show/s01e01/subtitles.ass", "subtitleLanguage": "jpn"}
+            mock_response = MagicMock()
+            mock_response.__enter__.return_value.status = 200
+            headers = {"X-Local-App-Token": studio.APP_TOKEN}
+            payload = {"episode_id": "episode-1", "file_path": str(subtitle), "language": "jpn"}
+            with patch.object(studio, "_current_pressplay_connection", return_value={"api_url": "https://pressplayanime.example", "token": "a" * 43}), \
+                 patch.object(studio, "_pressplay_request", side_effect=site_request), \
+                 patch.object(studio.urllib.request, "urlopen", return_value=mock_response) as upload_request, \
+                 patch.object(studio, "PENDING_SUBTITLE_FILE", pending_file):
+                with TestClient(studio.app, base_url="http://127.0.0.1") as client:
+                    response = client.post("/api/pressplay/subtitles/upload", json=payload, headers=headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(response.json()["uploaded"])
+                self.assertTrue(response.json()["attached"])
+                request = upload_request.call_args.args[0]
+                self.assertEqual(request.data, original)
+                self.assertEqual(request.get_method(), "PUT")
+                self.assertEqual(request.get_header("Content-type"), "text/plain")
+                self.assertFalse(pending_file.exists())
+            self.assertEqual(calls[0][1], "/api/media-studio/episodes/subtitle/presign")
+            self.assertEqual(calls[0][4]["sizeBytes"], len(original))
+            self.assertEqual(calls[0][4]["contentType"], "text/plain")
+            self.assertEqual(calls[1][1], "/api/media-studio/episodes/subtitle/attach")
+            self.assertEqual(calls[1][4], {"episodeId": "episode-1", "key": "episodes/my-show/s01e01/subtitles.ass", "language": "jpn"})
+
+    def test_ass_upload_rejects_non_ass_extensions(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            subtitle = Path(temp) / "file.srt"
+            subtitle.write_text("1\n00:00:00,000 --> 00:00:01,000\ntext\n", encoding="utf-8")
+            payload = studio.PressPlaySubtitleUploadPayload(episode_id="episode-1", file_path=str(subtitle), language="eng")
+            with patch("app._current_pressplay_connection", return_value={"api_url": "https://pressplayanime.example", "token": "a" * 43}):
+                with self.assertRaises(HTTPException) as raised:
+                    studio.pressplay_upload_subtitle(payload)
+            self.assertEqual(raised.exception.status_code, 400)
+
+
+    def test_ass_upload_does_not_overwrite_another_episode_pending_attachment(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            subtitle = Path(temp) / "episode.ass"
+            subtitle.write_text("[Script Info]\n", encoding="utf-8")
+            payload = studio.PressPlaySubtitleUploadPayload(
+                episode_id="episode-new", file_path=str(subtitle), language="eng"
+            )
+            connection = {"api_url": "https://pressplayanime.example", "token": "a" * 43}
+            pending = {"episode_id": "episode-previous", "key": "episodes/demo/s01e01/subtitles.ass"}
+            with patch.object(studio, "_current_pressplay_connection", return_value=connection), \
+                 patch.object(studio, "_load_pending_pressplay_subtitle", return_value=pending), \
+                 patch.object(studio, "_pressplay_request") as site_request:
+                with self.assertRaises(HTTPException) as raised:
+                    studio.pressplay_upload_subtitle(payload)
+            self.assertEqual(raised.exception.status_code, 409)
+            site_request.assert_not_called()
+
+    def test_ass_subtitle_controls_are_in_separate_episode_publish_panel(self):
+        root = Path(__file__).parent.parent
+        html = (root / "web" / "index.html").read_text(encoding="utf-8")
+        js = (root / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('id="pressSubtitlePanel"', html)
+        self.assertIn('id="pressBrowseAss"', html)
+        self.assertIn("browse('ass-subtitle'", js)
+        self.assertIn("/api/pressplay/subtitles/upload", js)
+        self.assertIn("/api/pressplay/subtitles/attach", js)
+        self.assertIn("episode.subtitleUrl", js)
+        self.assertIn("subtitleLanguageEpisodeId", js)
+        self.assertIn("episodeId !== state.subtitleLanguageEpisodeId", js)
+        self.assertIn("reset the user's new selection when the language control fires change.", js)
+
     def test_normalize_https_website_origin(self):
         self.assertEqual(studio._normalize_pressplay_url("https://pressplayanime.example/"), "https://pressplayanime.example")
 

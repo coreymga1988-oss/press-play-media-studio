@@ -1,6 +1,10 @@
-# PressPlayAnime Media Studio v0.7.6 (Windows x64)
+# PressPlayAnime Media Studio v0.7.7 (Windows x64)
 
 A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
+
+## v0.7.7 Episode ASS/SSA subtitle attachment
+
+See `CHANGELOG-v0.7.7.md` for the new episode-level ASS/SSA upload workflow and required companion website update. Deploy the website changes first, then disconnect and reconnect Media Studio to grant the new `subtitle:write` permission. The existing encoder subtitle conversion workflow is unchanged.
 
 ## v0.7.6 Windows build icon path fix
 

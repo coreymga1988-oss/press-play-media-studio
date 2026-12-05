@@ -56,6 +56,15 @@ class UnifiedWindowsPickerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             picker_settings("video", multi_select=True)
 
+    def test_episode_ass_subtitle_uses_single_file_explorer_filter(self):
+        settings = picker_settings("ass-subtitle")
+        self.assertFalse(settings.options & _FOS_ALLOWMULTISELECT)
+        self.assertTrue(settings.options & _FOS_FILEMUSTEXIST)
+        self.assertIn("*.ass", settings.filters[0][1])
+        self.assertIn("*.ssa", settings.filters[0][1])
+        with self.assertRaises(ValueError):
+            picker_settings("ass-subtitle", multi_select=True)
+
     def test_initial_folder_and_file_paths_are_resolved_safely(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp) / "Output Folder"
@@ -64,6 +73,9 @@ class UnifiedWindowsPickerTests(unittest.TestCase):
             file_path = Path(temp) / "episode.mkv"
             file_path.write_bytes(b"video")
             self.assertEqual(resolve_initial_location("video", str(file_path)), (temp, "episode.mkv"))
+            ass_file = Path(temp) / "episode.ass"
+            ass_file.write_text("[Script Info]\n", encoding="utf-8")
+            self.assertEqual(resolve_initial_location("ass-subtitle", str(ass_file)), (temp, "episode.ass"))
             future = Path(temp) / "not-yet-created" / "output"
             self.assertEqual(resolve_initial_location("folder", str(future)), (temp, None))
 
@@ -100,6 +112,13 @@ class UnifiedWindowsPickerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {"path": r"C:\Media\episode.mkv"})
         dialog.assert_called_once_with("video", r"C:\Media\episode.mkv")
+
+        with patch.object(app, "_native_dialog", return_value=r"C:\Subtitles\Episode.ass") as dialog:
+            with TestClient(app.app, base_url="http://127.0.0.1") as client:
+                response = client.get("/api/browse", params={"kind": "ass-subtitle"}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"path": r"C:\Subtitles\Episode.ass"})
+        dialog.assert_called_once_with("ass-subtitle", None)
 
         expected = [r"C:\Tracks\English.srt", r"C:\Tracks\Japanese.srt"]
         with patch.object(app, "_native_multi_file_dialog", return_value=expected) as dialog:

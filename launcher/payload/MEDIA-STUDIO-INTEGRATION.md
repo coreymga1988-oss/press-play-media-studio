@@ -1,3 +1,11 @@
+# Media Studio v0.7.7 — Episode ASS / SSA subtitle attachments
+
+The companion website source update is supplied separately as `PressPlayAnime-Streaming-Site-v1.0.18-source.zip`. Deploy that website update before using this feature. It adds the authenticated Media Studio API routes, the `subtitle:write` permission, and additive schema support for Media Studio tokens and episode season numbers. After deployment, disconnect and pair Media Studio again to issue a token with the new permission.
+
+In **Backblaze Upload**, select a series, season, and episode, then use the dedicated **Episode ASS / SSA subtitle** panel to browse for an original `.ass` or `.ssa` file and select its language. The desktop uploads the original bytes unchanged to the configured private Backblaze bucket. The website verifies the episode-specific object and updates `episodes.subtitleUrl` and `episodes.subtitleLanguage`, which are already consumed by the site's JASSUB playback integration.
+
+This is separate from the encoder's external subtitle track workflow: no WebVTT conversion, timing changes, or style loss is introduced. Files must be between 1 byte and 25 MB; uploads use `text/plain` to match the site's existing admin uploader. If an upload succeeds but the website attachment step fails, retry the pending attachment for the same episode before starting another upload.
+
 # PressPlayAnime Media Studio v0.6.9 — Website Integration
 
 ## Deploy in this order

@@ -471,3 +471,5 @@ body {
   .section-heading { align-items: flex-start; gap: 10px; flex-direction: column; }
   .topbar-right .local-tag { display: none; }
 }
+
+.press-subtitle-panel{margin-top:16px;background:linear-gradient(145deg,#101a13,#0d1511);border-color:#2a4933}.press-subtitle-panel .panel-head{margin-bottom:14px}.press-subtitle-panel .panel-head p{max-width:760px}.press-subtitle-panel .status-badge{white-space:nowrap}.press-subtitle-panel .field{margin-bottom:8px}.press-subtitle-panel .actions{margin-top:12px}.press-subtitle-panel .help[role="status"]{padding-top:3px}.press-subtitle-panel .input-action .btn{flex-shrink:0}

@@ -67,6 +67,10 @@ _SUBTITLE_FILTERS = (
     ("Text subtitle files", "*.srt;*.ass;*.ssa;*.vtt"),
     ("All files", "*.*"),
 )
+_ASS_SUBTITLE_FILTERS = (
+    ("Advanced SubStation Alpha subtitles", "*.ass;*.ssa"),
+    ("All files", "*.*"),
+)
 
 
 def picker_settings(kind: str, *, multi_select: bool = False) -> PickerSettings:
@@ -105,6 +109,10 @@ def picker_settings(kind: str, *, multi_select: bool = False) -> PickerSettings:
         if not multi_select:
             raise ValueError("External subtitle selection must use multi-select mode.")
         title, filters = "Choose external subtitle file(s)", _SUBTITLE_FILTERS
+    elif kind == "ass-subtitle":
+        if multi_select:
+            raise ValueError("Episode ASS/SSA subtitle selection is single-file only.")
+        title, filters = "Choose an episode ASS/SSA subtitle", _ASS_SUBTITLE_FILTERS
     else:
         raise ValueError("Unknown Windows picker type.")
 
@@ -124,7 +132,7 @@ def resolve_initial_location(
     modes. A not-yet-created path walks upward to the nearest existing folder,
     which makes it possible to browse from a typed future output directory.
     """
-    if kind not in {"folder", "video", "executable", "audio", "subtitle"}:
+    if kind not in {"folder", "video", "executable", "audio", "subtitle", "ass-subtitle"}:
         raise ValueError("Unknown Windows picker type.")
     if initial_path is None:
         return None, None
@@ -136,7 +144,7 @@ def resolve_initial_location(
 
     expanded = os.path.expandvars(os.path.expanduser(raw))
     candidate = os.path.normpath(os.path.abspath(expanded))
-    file_mode = kind in {"video", "executable", "audio", "subtitle"}
+    file_mode = kind in {"video", "executable", "audio", "subtitle", "ass-subtitle"}
     filename: str | None = None
 
     if os.path.isdir(candidate):

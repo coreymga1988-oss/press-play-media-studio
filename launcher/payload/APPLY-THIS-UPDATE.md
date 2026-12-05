@@ -1,6 +1,6 @@
-# Applying PressPlayAnime Media Studio v0.7.6
+# Applying PressPlayAnime Media Studio v0.7.7
 
-This is a complete source overlay containing the v0.7.3 native Windows picker import-path repair, the v0.7.4 supplied application icon, the v0.7.5 styling alignment with the PressPlayAnime Admin and Business Portal dashboards, and the v0.7.6 PyInstaller icon-path repair.
+This is a complete source overlay containing the v0.7.3 native Windows picker import-path repair, the v0.7.4 supplied application icon, the v0.7.5 styling alignment with the PressPlayAnime Admin and Business Portal dashboards, the v0.7.6 PyInstaller icon-path repair, and the v0.7.7 episode-level ASS/SSA subtitle upload integration.
 
 ## Apply the update
 
@@ -10,6 +10,13 @@ This is a complete source overlay containing the v0.7.3 native Windows picker im
 4. Do not delete `.git`; this overlay excludes repository metadata so your remote and commit history stay intact.
 5. Run `Build-Windows-EXE.bat` on Windows to rebuild the PyInstaller WebView host and the Go launcher.
 6. Launch the newly built `PressPlayAnimeMediaStudio.exe`. The previously installed executable is not changed until you replace it with the rebuilt one.
+
+## What changed in v0.7.7
+
+- Added a separate episode ASS/SSA attachment workflow that uploads original subtitle bytes into the website private Backblaze bucket and saves the object key in `subtitleUrl` with the selected language in `subtitleLanguage`.
+- Added retry handling for uploaded-but-not-attached subtitles, plus a guard that prevents a pending attachment for one episode from being overwritten by another episode upload.
+- The native Windows Explorer picker now has an ASS/SSA-only selection mode. Existing encoder subtitle tracks remain separate and unchanged.
+- The companion PressPlayAnime website source update is supplied separately. Deploy it before using the new feature and re-pair Media Studio afterward to grant `subtitle:write`.
 
 ## What changed in v0.7.6
 

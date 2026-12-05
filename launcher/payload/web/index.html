@@ -123,6 +123,15 @@
             <div class="actions"><button class="btn btn-primary" id="pressCreateEpisode" type="button">Create episode and select it <span>→</span></button></div>
             <div class="help" id="pressCreateEpisodeStatus" role="status">The new episode is saved to your streaming site's database. This does not upload or publish any video by itself.</div>
           </div>
+          <div class="panel press-subtitle-panel" id="pressSubtitlePanel">
+            <div class="panel-head"><div><div class="eyebrow">EPISODE CAPTIONS</div><h3>ASS / SSA subtitle attachment</h3><p class="muted small">Upload one original Advanced SubStation Alpha file directly to the selected episode. Styles, positioning, timing, and karaoke tags are preserved for JASSUB playback.</p></div><span class="status-badge" id="pressSubtitleBadge">No subtitle</span></div>
+            <div class="track-columns">
+              <div class="field"><label for="pressAssFile">Original .ass / .ssa file</label><div class="input-action"><input id="pressAssFile" type="text" placeholder="Browse for an .ass or .ssa subtitle…" autocomplete="off"><button class="btn btn-secondary" id="pressBrowseAss" type="button">Browse</button></div><div class="help">The source file is uploaded byte-for-byte. SRT and WebVTT are not accepted in this section.</div></div>
+              <div class="field"><label for="pressAssLanguage">Subtitle language</label><select id="pressAssLanguage"><option value="eng">English (eng)</option><option value="jpn">Japanese (jpn)</option><option value="spa">Spanish (spa)</option><option value="fre">French (fre)</option><option value="ger">German (ger)</option><option value="por">Portuguese (por)</option><option value="ita">Italian (ita)</option><option value="kor">Korean (kor)</option><option value="chi">Chinese (chi)</option></select><div class="help">This language is saved as the episode's subtitleLanguage field.</div></div>
+            </div>
+            <div class="actions spread"><button class="btn btn-primary" id="pressUploadAss" type="button" disabled>Upload & attach subtitle <span>↑</span></button><button class="btn btn-secondary hidden" id="pressRetryAss" type="button">Retry attachment</button></div>
+            <div class="help" id="pressAssStatus" role="status" aria-live="polite">Connect to PressPlayAnime and select an episode to upload its ASS/SSA subtitle.</div>
+          </div>
           <div class="help" id="pressBucketNotice">The website's configured private video bucket will be required for linked publishing. Existing standalone Backblaze uploads remain available.</div>
         </div>
         <div class="two-col">

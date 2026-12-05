@@ -54,7 +54,7 @@
     activeJob: null, lastOutput: '', pollTimers: new Map(), homeJobs: new Map(), jobLogs: new Map(), jobLogCursors: new Map(), dependencyRows: [],
     externalAudioTracks: [], externalSubtitleTracks: [], sourceInfoPath: '',
     pressplay: { connected: false, apiUrl: '', privateBucket: '', storageReady: false, series: [], episodes: [], pairTimer: null },
-    selectedEpisode: null, selectedDestination: '', pendingPublish: null
+    selectedEpisode: null, selectedDestination: '', pendingPublish: null, pendingSubtitleEpisodeId: '', pendingSubtitleFilename: '', subtitleLanguageEpisodeId: ''
   };
   const settingKeys = { ffmpeg: 'ffmpeg_path', ffprobe: 'ffprobe_path', shaka: 'shaka_path', b2: 'b2_path' };
   const pageTitles = { home: 'Overview', encoder: 'HLS/DASH Encoder', backblaze: 'Backblaze Upload', settings: 'Settings' };
@@ -696,8 +696,10 @@
   }
 
   function slugifyMediaSegment(value, fallback) {
-    const cleaned = String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-    return cleaned || fallback;
+    // Keep folder generation byte-for-byte consistent with server/lib/slugs.ts.
+    const cleaned = String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 72).replace(/-+$/g, '');
+    return cleaned || fallback || 'untitled';
   }
   function selectedPressSeries() {
     return state.pressplay.series.find(item => String(item.id) === String($('pressSeries').value)) || null;
@@ -714,6 +716,51 @@
     const slug = slugifyMediaSegment(series.slug || series.title, String(series.id));
     return `episodes/${slug}/s${String(season).padStart(2, '0')}e${String(number).padStart(2, '0')}`;
   }
+  function updatePressSubtitleState() {
+    const episode = state.selectedEpisode;
+    const connected = state.pressplay.connected;
+    const storageReady = state.pressplay.storageReady;
+    const filePath = $('pressAssFile').value.trim();
+    const subtitleUrl = String(episode?.subtitleUrl || '');
+    const hasSubtitle = Boolean(subtitleUrl);
+    const episodeId = episode ? String(episode.id) : '';
+    // Initialize the language only when the selected episode changes. Do not
+    // reset the user's new selection when the language control fires change.
+    if (episodeId !== state.subtitleLanguageEpisodeId) {
+      state.subtitleLanguageEpisodeId = episodeId;
+      const storedLanguage = String(episode?.subtitleLanguage || 'eng').toLowerCase();
+      const allowedLanguages = ['eng', 'jpn', 'spa', 'fre', 'ger', 'por', 'ita', 'kor', 'chi'];
+      $('pressAssLanguage').value = allowedLanguages.includes(storedLanguage) ? storedLanguage : 'eng';
+    }
+    $('pressSubtitleBadge').textContent = hasSubtitle ? 'ASS / SSA attached' : 'No subtitle';
+    $('pressSubtitleBadge').classList.toggle('status-good', hasSubtitle);
+    if (!connected) {
+      $('pressAssStatus').textContent = 'Connect to PressPlayAnime and select an episode to upload its ASS/SSA subtitle.';
+    } else if (!episode) {
+      $('pressAssStatus').textContent = 'Select a series, season, and episode above. The subtitle will attach directly to that episode.';
+    } else if (!storageReady) {
+      $('pressAssStatus').textContent = 'The website private Backblaze bucket is not configured. Subtitle upload requires the same private bucket used for episode playback.';
+    } else if (hasSubtitle) {
+      const language = String(episode.subtitleLanguage || 'eng').toUpperCase();
+      const extension = /\.(ass|ssa)(?:[?#].*)?$/i.exec(subtitleUrl)?.[1]?.toUpperCase() || 'ASS/SSA';
+      $('pressAssStatus').textContent = `This episode already has an ${extension} subtitle attached (${language}). Uploading another file replaces the episode's current subtitle track.`;
+    } else {
+      $('pressAssStatus').textContent = 'No separate ASS/SSA subtitle is attached to this episode yet. Uploading will save subtitleUrl and subtitleLanguage on the episode.';
+    }
+    const pendingForEpisode = Boolean(state.pendingSubtitleEpisodeId && episode && String(state.pendingSubtitleEpisodeId) === String(episode.id));
+    const pendingForOtherEpisode = Boolean(state.pendingSubtitleEpisodeId && episode && !pendingForEpisode);
+    const pendingEpisode = state.pressplay.episodes.find(item => String(item.id) === String(state.pendingSubtitleEpisodeId));
+    const pendingLabel = pendingEpisode
+      ? `Episode ${pendingEpisode.episodeNumber || '?'} — ${pendingEpisode.title || 'Untitled'}`
+      : `episode ID ${state.pendingSubtitleEpisodeId}`;
+    $('pressRetryAss').classList.toggle('hidden', !pendingForEpisode);
+    $('pressRetryAss').disabled = !pendingForEpisode || !connected;
+    if (state.pendingSubtitleEpisodeId && (!episode || pendingForOtherEpisode)) {
+      $('pressAssStatus').textContent = `An uploaded subtitle (${state.pendingSubtitleFilename || 'ASS/SSA file'}) is waiting to be attached to ${pendingLabel}. Select that episode and use Retry attachment before starting another upload.`;
+    }
+    const validFile = /\.(ass|ssa)$/i.test(filePath);
+    $('pressUploadAss').disabled = !connected || !episode || !storageReady || !validFile || pendingForOtherEpisode;
+  }
   function updatePressTarget() {
     const previousDestination = state.selectedDestination;
     const episode = selectedPressEpisode();
@@ -729,6 +776,7 @@
       if (previousDestination) { $('b2Destination').value = ''; invalidateB2Preview(); }
     }
     applyPressPlayBucketRule();
+    updatePressSubtitleState();
   }
   function renderPressPlayEpisodes(preferredSeason = null, preferredEpisodeId = '') {
     const series = selectedPressSeries();
@@ -846,6 +894,77 @@
     $('previewB2').disabled = !state.b2Session || !canUseLinkedTarget;
     $('uploadB2').disabled = !state.b2Previewed || !state.b2Session || !canUseLinkedTarget;
   }
+  async function uploadPressPlayAssSubtitle() {
+    const episode = state.selectedEpisode;
+    const filePath = $('pressAssFile').value.trim();
+    const language = $('pressAssLanguage').value;
+    if (!state.pressplay.connected || !episode) return toast('Connect to PressPlayAnime and select an episode first.', true);
+    if (!/\.(ass|ssa)$/i.test(filePath)) return toast('Choose an original .ass or .ssa file.', true);
+    if (!state.pressplay.storageReady) return toast('The website private Backblaze bucket is not ready for subtitle uploads.', true);
+    const button = $('pressUploadAss');
+    button.disabled = true;
+    button.textContent = 'Uploading original subtitle…';
+    $('pressAssStatus').textContent = `Uploading ${fileStem(filePath)} directly to the private episode folder…`;
+    try {
+      const result = await api('/api/pressplay/subtitles/upload', {
+        method: 'POST',
+        body: JSON.stringify({ episode_id: episode.id, file_path: filePath, language })
+      });
+      if (result.attached) {
+        episode.subtitleUrl = result.subtitle_url || result.key || 'attached';
+        episode.subtitleLanguage = result.subtitle_language || language;
+        state.pendingSubtitleEpisodeId = '';
+        state.pendingSubtitleFilename = '';
+        $('pressAssStatus').textContent = `Uploaded and attached ${result.filename || fileStem(filePath)} to ${episode.title || `Episode ${episode.episodeNumber}`}. The original ASS/SSA content was not converted.`;
+        toast('ASS/SSA subtitle uploaded and attached to the selected episode.');
+      } else {
+        state.pendingSubtitleEpisodeId = String(episode.id);
+        state.pendingSubtitleFilename = String(result.filename || fileStem(filePath));
+        $('pressAssStatus').textContent = `The subtitle file uploaded successfully, but episode attachment needs a retry: ${result.message || 'The website did not confirm the record update.'}`;
+        toast('Subtitle uploaded; attachment needs a retry.', true);
+      }
+    } catch (error) {
+      $('pressAssStatus').textContent = error.message;
+      toast(error.message, true);
+    } finally {
+      button.textContent = 'Upload & attach subtitle ↑';
+      updatePressSubtitleState();
+    }
+  }
+  async function retryPressPlayAssAttach() {
+    const episode = state.selectedEpisode;
+    if (!episode || !state.pendingSubtitleEpisodeId || String(episode.id) !== String(state.pendingSubtitleEpisodeId)) {
+      return toast('Select the episode with the pending uploaded subtitle to retry its attachment.', true);
+    }
+    const button = $('pressRetryAss');
+    button.disabled = true;
+    button.textContent = 'Retrying…';
+    try {
+      const result = await api('/api/pressplay/subtitles/attach', {
+        method: 'POST', body: JSON.stringify({ episode_id: episode.id })
+      });
+      episode.subtitleUrl = result.subtitle_url || episode.subtitleUrl || 'attached';
+      episode.subtitleLanguage = result.subtitle_language || episode.subtitleLanguage || $('pressAssLanguage').value;
+      state.pendingSubtitleEpisodeId = '';
+      state.pendingSubtitleFilename = '';
+      $('pressAssStatus').textContent = `The uploaded subtitle is now attached to ${episode.title || `Episode ${episode.episodeNumber}`}.`;
+      toast('Episode subtitle attachment completed.');
+    } catch (error) {
+      $('pressAssStatus').textContent = error.message;
+      toast(error.message, true);
+    } finally {
+      button.textContent = 'Retry attachment';
+      updatePressSubtitleState();
+    }
+  }
+  async function loadPendingPressSubtitle() {
+    try {
+      const pending = await api('/api/pressplay/subtitles/pending');
+      state.pendingSubtitleEpisodeId = pending?.pending ? String(pending.episode_id || '') : '';
+      state.pendingSubtitleFilename = pending?.pending ? String(pending.filename || '') : '';
+    } catch {}
+    updatePressSubtitleState();
+  }
   async function loadPressPlayCatalog() {
     const catalog = await api('/api/pressplay/catalog');
     state.pressplay.series = Array.isArray(catalog.series) ? catalog.series : [];
@@ -859,6 +978,7 @@
     $('pressSeason').disabled = true; $('pressEpisode').disabled = true;
     updatePressTarget();
     $('pressConnectionStatus').textContent = `Connected. Loaded ${state.pressplay.series.length} series and ${state.pressplay.episodes.length} episodes from your website.`;
+    await loadPendingPressSubtitle();
   }
   async function refreshPressPlayStatus() {
     try {
@@ -885,6 +1005,9 @@
         $('pressSeason').innerHTML = '<option value="">Select a series first</option>'; $('pressSeason').disabled = true;
         $('pressEpisode').innerHTML = '<option value="">Select a season first</option>'; $('pressEpisode').disabled = true;
         updatePressTarget();
+        state.pendingSubtitleEpisodeId = '';
+        state.pendingSubtitleFilename = '';
+        updatePressSubtitleState();
       }
       applyPressPlayBucketRule();
     } catch (error) {
@@ -959,6 +1082,21 @@
   $('pressSeries').addEventListener('change', () => { closeNewEpisodePanel(); renderPressPlayEpisodes(); updatePressAddEpisodeState(); });
   $('pressSeason').addEventListener('change', () => renderPressPlayEpisodeChoices());
   $('pressEpisode').addEventListener('change', updatePressTarget);
+  $('pressAssFile').addEventListener('input', updatePressSubtitleState);
+  $('pressAssFile').addEventListener('change', updatePressSubtitleState);
+  $('pressAssLanguage').addEventListener('change', updatePressSubtitleState);
+  $('pressBrowseAss').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    try {
+      await withNativePicker(button, async () => {
+        const path = await browse('ass-subtitle', $('pressAssFile').value.trim() || $('b2Source').value.trim());
+        if (path) $('pressAssFile').value = path;
+      });
+      updatePressSubtitleState();
+    } catch (error) { toast(error.message, true); }
+  });
+  $('pressUploadAss').addEventListener('click', uploadPressPlayAssSubtitle);
+  $('pressRetryAss').addEventListener('click', retryPressPlayAssAttach);
   $('pressAddEpisode').addEventListener('click', openNewEpisodePanel);
   $('pressCancelNewEpisode').addEventListener('click', closeNewEpisodePanel);
   $('pressCreateEpisode').addEventListener('click', createPressPlayEpisode);
