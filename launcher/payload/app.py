@@ -2988,13 +2988,61 @@ def _b2_session_reaper() -> None:
 
 
 class _DirectDesktopShutdownBridge:
-    """Small pywebview bridge for direct (non-Go-launcher) desktop starts."""
+    """Dispatch shutdown without blocking pywebview's native close callback."""
 
     def __init__(self) -> None:
         self.window = None
         self.close_allowed = False
         self.close_requested = False
+        self.shutdown_ui_started = False
         self.lock = threading.RLock()
+        self.watchdog = None
+
+    def _destroy_window(self) -> None:
+        try:
+            if self.window is not None:
+                self.window.destroy()
+        except Exception:
+            logging.exception("Could not destroy the direct desktop window")
+
+    def _allow_close(self, reason: str) -> None:
+        with self.lock:
+            if self.close_allowed:
+                return
+            self.close_allowed = True
+        logging.warning("Allowing direct desktop close: %s", reason)
+        threading.Thread(target=self._destroy_window, daemon=True, name="direct-desktop-fallback-close").start()
+
+    def _dispatch_shutdown(self) -> None:
+        deadline = time.monotonic() + 8.0
+        script = """(() => {
+            if (typeof window.PPA_BEGIN_SHUTDOWN !== 'function') return false;
+            window.PPA_BEGIN_SHUTDOWN('window-close');
+            return true;
+        })()"""
+        while time.monotonic() < deadline:
+            with self.lock:
+                if self.close_allowed:
+                    return
+            try:
+                if self.window is not None:
+                    accepted = self.window.evaluate_js(script)
+                    if accepted is True or accepted == "true":
+                        with self.lock:
+                            self.shutdown_ui_started = True
+                        logging.info("Direct desktop shutdown dispatched to WebView UI thread")
+                        return
+            except Exception:
+                logging.exception("Could not dispatch direct desktop shutdown to WebView2")
+                break
+            time.sleep(0.2)
+        self._allow_close("shutdown UI did not become available within 8 seconds")
+
+    def _dispatch_watchdog(self) -> None:
+        with self.lock:
+            if self.close_allowed or self.shutdown_ui_started:
+                return
+        self._allow_close("WebView2 did not acknowledge shutdown dispatch within 10 seconds")
 
     def on_closing(self) -> bool:
         with self.lock:
@@ -3003,25 +3051,30 @@ class _DirectDesktopShutdownBridge:
             if self.close_requested:
                 return False
             self.close_requested = True
-        if self.window is None:
-            return True
-        try:
-            ready = self.window.evaluate_js("typeof window.PPA_BEGIN_SHUTDOWN === 'function'")
-            if ready:
-                self.window.evaluate_js("window.PPA_BEGIN_SHUTDOWN('window-close')")
-                return False
-        except Exception:
-            logging.exception("Could not initiate the desktop shutdown UI")
+            if self.window is None:
+                self.close_allowed = True
+                return True
+        # evaluate_js is deliberately not called in the native closing event.
+        threading.Thread(target=self._dispatch_shutdown, daemon=True, name="direct-desktop-shutdown-dispatch").start()
+        watchdog = threading.Timer(10.0, self._dispatch_watchdog)
+        watchdog.daemon = True
         with self.lock:
-            self.close_allowed = True
-        return True
+            self.watchdog = watchdog
+            cancel_watchdog = self.shutdown_ui_started or self.close_allowed
+        if cancel_watchdog:
+            watchdog.cancel()
+        else:
+            watchdog.start()
+        logging.info("Direct desktop close intercepted; shutdown dispatch started asynchronously")
+        return False
 
     def shutdown_complete(self) -> dict[str, bool]:
         with self.lock:
             self.close_allowed = True
-            window = self.window
-        if window is not None:
-            threading.Thread(target=window.destroy, daemon=True, name="direct-desktop-final-close").start()
+            watchdog = self.watchdog
+        if watchdog is not None:
+            watchdog.cancel()
+        threading.Thread(target=self._destroy_window, daemon=True, name="direct-desktop-final-close").start()
         return {"ok": True}
 
 

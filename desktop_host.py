@@ -50,7 +50,7 @@ def configure_logging() -> Path:
 
 
 class ShutdownBridge:
-    """Coordinates a visible shutdown sequence before the native window closes."""
+    """Dispatches the visible shutdown request without blocking WebView2."""
 
     def __init__(self) -> None:
         import threading
@@ -58,49 +58,118 @@ class ShutdownBridge:
         self._window = None
         self._close_allowed = False
         self._shutdown_requested = False
+        self._shutdown_ui_started = False
+        self._watchdog = None
 
     def attach_window(self, window) -> None:
         self._window = window
 
+    def _allow_close(self, reason: str) -> None:
+        import threading
+        with self._lock:
+            if self._close_allowed:
+                return
+            self._close_allowed = True
+            window = self._window
+        logging.warning("Allowing native window close: %s", reason)
+        if window is not None:
+            # destroy() is also dispatched away from the WebView2 callback.
+            threading.Thread(
+                target=self._destroy_window, args=(window,), daemon=True,
+                name="desktop-host-fallback-close",
+            ).start()
+
+    @staticmethod
+    def _destroy_window(window) -> None:
+        try:
+            window.destroy()
+        except Exception:
+            logging.exception("Could not destroy the native desktop window")
+
+    def _dispatch_shutdown_to_ui(self) -> None:
+        import time
+        window = self._window
+        if window is None:
+            self._allow_close("native window was unavailable")
+            return
+        script = """(() => {
+            if (typeof window.PPA_BEGIN_SHUTDOWN !== 'function') return false;
+            window.PPA_BEGIN_SHUTDOWN('window-close');
+            return true;
+        })()"""
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            with self._lock:
+                if self._close_allowed:
+                    return
+            try:
+                accepted = window.evaluate_js(script)
+                if accepted is True or accepted == "true":
+                    with self._lock:
+                        self._shutdown_ui_started = True
+                    logging.info("Shutdown request dispatched to the WebView UI thread")
+                    return
+            except Exception:
+                logging.exception("Could not dispatch shutdown request to WebView2")
+                break
+            time.sleep(0.2)
+        self._allow_close("shutdown UI did not become available within 8 seconds")
+
+    def _dispatch_watchdog(self) -> None:
+        import threading
+        with self._lock:
+            if self._close_allowed or self._shutdown_ui_started:
+                return
+        self._allow_close("WebView2 did not acknowledge shutdown dispatch within 10 seconds")
+
     def on_closing(self) -> bool:
-        """Cancel the first native close request and let the UI shut down cleanly."""
+        """Cancel native close immediately, then dispatch JS on a worker thread."""
+        import threading
         with self._lock:
             if self._close_allowed:
                 return True
             if self._shutdown_requested:
                 return False
             self._shutdown_requested = True
+            if self._window is None:
+                self._close_allowed = True
+                return True
             window = self._window
 
-        if window is None:
-            return True
-        try:
-            has_shutdown_handler = window.evaluate_js(
-                "typeof window.PPA_BEGIN_SHUTDOWN === 'function'"
-            )
-            if not has_shutdown_handler:
-                logging.info("Native close occurred before the Media Studio UI was ready")
-                with self._lock:
-                    self._close_allowed = True
-                return True
-            window.evaluate_js("window.PPA_BEGIN_SHUTDOWN('window-close')")
-            logging.info("Native close request intercepted; waiting for managed processes to stop")
-            return False
-        except Exception:
-            logging.exception("Could not start the UI shutdown sequence; allowing native close")
-            with self._lock:
-                self._close_allowed = True
-            return True
+        # pywebview's closing event is part of the GUI close path. Do not call
+        # evaluate_js here: it needs the GUI loop to remain free to process it.
+        worker = threading.Thread(
+            target=self._dispatch_shutdown_to_ui, daemon=True,
+            name="desktop-host-shutdown-dispatch",
+        )
+        worker.start()
+        watchdog = threading.Timer(10.0, self._dispatch_watchdog)
+        watchdog.daemon = True
+        with self._lock:
+            self._watchdog = watchdog
+            cancel_watchdog = self._shutdown_ui_started or self._close_allowed
+        if cancel_watchdog:
+            watchdog.cancel()
+        else:
+            watchdog.start()
+        logging.info("Native close intercepted; shutdown dispatch started asynchronously")
+        return False
 
     def shutdown_complete(self) -> dict:
         """Called by the UI only after the backend confirms process cleanup."""
+        import threading
         with self._lock:
             self._close_allowed = True
+            watchdog = self._watchdog
             window = self._window
+        if watchdog is not None:
+            watchdog.cancel()
         logging.info("Backend confirmed shutdown; closing the native desktop window")
         if window is not None:
-            import threading
-            threading.Thread(target=window.destroy, daemon=True, name="desktop-host-final-close").start()
+            threading.Thread(
+                target=self._destroy_window, args=(window,), daemon=True,
+                name="desktop-host-final-close",
+            ).start()
         return {"ok": True}
 
 def main() -> int:

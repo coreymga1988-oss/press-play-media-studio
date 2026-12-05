@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -33,7 +34,10 @@ class ShutdownScreenTests(unittest.TestCase):
         bridge.attach_window(window)
 
         self.assertFalse(bridge.on_closing())
-        self.assertIn("window.PPA_BEGIN_SHUTDOWN('window-close')", window.scripts)
+        deadline = time.time() + 2
+        while not window.scripts and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(any("window.PPA_BEGIN_SHUTDOWN('window-close')" in script for script in window.scripts))
         self.assertFalse(window.destroyed)
 
         self.assertEqual(bridge.shutdown_complete(), {"ok": True})
@@ -43,12 +47,57 @@ class ShutdownScreenTests(unittest.TestCase):
         self.assertTrue(window.destroyed)
         self.assertTrue(bridge.on_closing())
 
-    def test_native_close_can_close_before_main_ui_is_ready(self):
+    def test_native_close_callback_returns_without_waiting_for_webview(self):
+        class SlowWindow(FakeWindow):
+            def __init__(self):
+                super().__init__(True)
+                self.entered = threading.Event()
+                self.release = threading.Event()
+                self.call_thread = None
+
+            def evaluate_js(self, script):
+                self.call_thread = threading.current_thread()
+                self.entered.set()
+                self.release.wait(2)
+                self.scripts.append(script)
+                return self.result
+
         bridge = ShutdownBridge()
-        window = FakeWindow(False)
+        window = SlowWindow()
         bridge.attach_window(window)
+        caller = threading.current_thread()
+        started = time.monotonic()
+        self.assertFalse(bridge.on_closing())
+        self.assertLess(time.monotonic() - started, 0.15)
+        self.assertTrue(window.entered.wait(1))
+        self.assertIsNot(window.call_thread, caller)
+        window.release.set()
+        deadline = time.time() + 2
+        while not bridge._shutdown_ui_started and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(bridge._shutdown_ui_started)
+        self.assertIn("window.PPA_BEGIN_SHUTDOWN('window-close')", window.scripts[0])
+
+    def test_native_close_fails_open_if_webview_dispatch_throws(self):
+        class BrokenWindow(FakeWindow):
+            def evaluate_js(self, script):
+                raise RuntimeError('simulated WebView2 dispatch failure')
+
+        bridge = ShutdownBridge()
+        window = BrokenWindow()
+        bridge.attach_window(window)
+        self.assertFalse(bridge.on_closing())
+        deadline = time.time() + 2
+        while not window.destroyed and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(window.destroyed)
         self.assertTrue(bridge.on_closing())
-        self.assertTrue(bridge.on_closing())
+
+    def test_native_close_callback_contains_no_synchronous_webview_call(self):
+        source = inspect.getsource(ShutdownBridge.on_closing)
+        self.assertNotIn('window.evaluate_js(', source)
+        direct_source = inspect.getsource(app._DirectDesktopShutdownBridge.on_closing)
+        self.assertNotIn('self.window.evaluate_js(', direct_source)
 
     def test_shutdown_status_endpoint_reports_process_cleanup(self):
         old = dict(app.SHUTDOWN_STATUS)
@@ -75,9 +124,13 @@ class ShutdownScreenTests(unittest.TestCase):
         self.assertIn('id="shutdownOverlay"', html)
         self.assertIn(".shutdown-overlay.active", css)
         self.assertIn("window.PPA_BEGIN_SHUTDOWN = beginApplicationShutdown", js)
+        self.assertIn("requestAnimationFrame(() => requestAnimationFrame(resolve))", js)
         self.assertIn("/api/shutdown/status", js)
         self.assertIn("window.pywebview?.api?.shutdown_complete", js)
-        self.assertNotIn("window.close();", js[js.index("$('exitApp').addEventListener"):js.index("(async function init")])
+        exit_handler = js[js.index("$('exitApp').addEventListener"):js.index("(async function init")]
+        self.assertNotIn("window.close();", exit_handler)
+        self.assertNotIn("await api(", exit_handler)
+        self.assertIn("beginApplicationShutdown('exit-button')", exit_handler)
 
     def test_go_supervisor_has_bounded_job_object_and_pid_tree_fallback(self):
         launcher = (ROOT / "launcher" / "launcher.go").read_text(encoding="utf-8")

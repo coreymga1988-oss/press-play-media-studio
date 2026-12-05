@@ -128,8 +128,16 @@
     let failuresAfterExit = 0;
     while (Date.now() - startedAt < 120000) {
       try {
-        const status = await api('/api/shutdown/status');
+        const statusController = new AbortController();
+        const statusTimeout = setTimeout(() => statusController.abort(), 3500);
+        let status;
+        try {
+          status = await api('/api/shutdown/status', { signal: statusController.signal });
+        } finally {
+          clearTimeout(statusTimeout);
+        }
         serverWasReachable = true;
+        failuresAfterExit = 0;
         const phase = status.phase || 'stopping_processes';
         const pct = phase === 'requested' ? 18 : phase === 'stopping_processes' ? 46 : phase === 'releasing_resources' ? 82 : phase === 'complete' ? 100 : 28;
         $('shutdownProgress').style.width = `${pct}%`;
@@ -180,14 +188,29 @@
     $('shutdownProgress').style.width = '12%';
     $('shutdownCount').textContent = 'Checking processes';
     (async () => {
+      // Give WebView2 two paint opportunities so the shutdown page is visible
+      // before any network request or backend process cleanup begins.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const exitController = new AbortController();
+      const exitTimeout = setTimeout(() => exitController.abort(), 5000);
       try {
-        await api('/api/exit', { method: 'POST', body: JSON.stringify({ reason }) });
+        await api('/api/exit', {
+          method: 'POST', body: JSON.stringify({ reason }), signal: exitController.signal
+        });
         shutdownExitAccepted = true;
       } catch (error) {
         // If server is already stopping, the subsequent health/status checks
         // below will confirm that it is no longer accepting requests.
         console.warn('Shutdown request did not receive a response:', error);
-        shutdownExitAccepted = true;
+        // A client-side timeout does not prove the backend accepted shutdown.
+        // Keep the overlay visible and let the status endpoint confirm progress.
+        shutdownExitAccepted = error?.name !== 'AbortError';
+        if (!shutdownExitAccepted) {
+          $('shutdownPhase').textContent = 'Waiting for the local shutdown service…';
+          $('shutdownMessage').textContent = 'The shutdown request timed out. The window will stay open while the app checks whether cleanup started.';
+        }
+      } finally {
+        clearTimeout(exitTimeout);
       }
       await pollShutdownStatus();
     })();
@@ -1318,9 +1341,11 @@
     try { await loadSettings(); await refreshDependencies(); toast('Application status refreshed.'); }
     catch (err) { toast(err.message, true); }
   });
-  $('exitApp').addEventListener('click', async () => {
+  $('exitApp').addEventListener('click', () => {
     if (!confirm('Close PressPlayAnime Media Studio? Any running task will be interrupted. The app will show its shutdown status before closing.')) return;
-    try { if (state.b2Session) await api(`/api/b2/session/${encodeURIComponent(state.b2Session)}`, { method: 'DELETE' }); } catch {}
+    // Start the visible shutdown page immediately. Backend shutdown cleanup
+    // invalidates temporary B2 sessions; never await a separate network call
+    // before displaying the page.
     beginApplicationShutdown('exit-button');
   });
 

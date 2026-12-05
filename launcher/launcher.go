@@ -41,7 +41,7 @@ var embedded embed.FS
 var updateConfigJSON []byte
 
 // appVersion is overridden by the Windows release workflow from the Git tag.
-var appVersion = "0.7.9"
+var appVersion = "0.7.10"
 
 const (
 	productName   = "PressPlayAnime Media Studio"

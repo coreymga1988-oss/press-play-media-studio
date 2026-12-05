@@ -1,6 +1,10 @@
-# PressPlayAnime Media Studio v0.7.9 (Windows x64)
+# PressPlayAnime Media Studio v0.7.10 (Windows x64)
 
 A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
+
+## v0.7.10 — responsive shutdown and WebView2 close fix
+
+The native window close event now returns immediately and dispatches the JavaScript shutdown request on a worker thread, avoiding a GUI-thread deadlock. The in-app Close application action displays the shutdown screen before network work begins, and shutdown requests/status checks use bounded timeouts. A watchdog closes safely if the WebView bridge cannot acknowledge the request.
 
 ## v0.7.9 Coordinated shutdown and reliable update handoff
 
