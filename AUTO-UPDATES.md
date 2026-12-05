@@ -2,7 +2,7 @@
 
 Updater-enabled Windows releases check the latest published stable GitHub Release **on every startup, before the main Media Studio interface opens**. The native startup window shows the update check and download progress. If a newer semantic version is available, the launcher downloads the expected Windows executable and verifies both its byte count and the SHA-256 digest supplied by GitHub before allowing installation.
 
-The Settings page also includes **Check for updates**. A manual check displays its progress inside the app. When a newer version has been downloaded, it is staged beside the installed executable. The app is not closed automatically: finish any active work, then close Media Studio when ready. The standalone Windows installer window shows progress while it rechecks the hash, backs up the existing executable, installs the new file, and relaunches Media Studio. A `.previous` backup is retained for rollback if the swap fails. If Windows interrupts the handoff, the next launch resumes a valid pending update.
+The Settings page also includes **Check for updates**. A manual check displays its progress inside the app. When a newer version has been downloaded, it is staged beside the installed executable. The app is not closed automatically: finish any active work, then close Media Studio when ready. The coordinated shutdown screen confirms that managed processes have stopped before the standalone Windows installer rechecks the hash, backs up the existing executable, installs the new file, and relaunches Media Studio. A `.previous` backup is retained for rollback if the swap fails. If Windows interrupts the handoff, the next launch resumes a valid pending update.
 
 Windows does not allow a running executable to replace itself safely. The separate PowerShell helper therefore performs the file swap after the launcher exits. The application never attempts to hot-patch a running process.
 
@@ -21,7 +21,7 @@ git tag v0.7.2
 git push origin v0.7.2
 ```
 
-GitHub Actions builds `PressPlayAnimeMediaStudio.exe` on Windows and attaches it (plus a `.sha256` sidecar) to the published release. The updater consumes the exact `PressPlayAnimeMediaStudio.exe` asset name. Future releases must use higher `X.Y.Z` versions, such as `v0.7.7` or `v0.8.0`; do not reuse an already published version number.
+GitHub Actions builds `PressPlayAnimeMediaStudio.exe` on Windows and attaches it (plus a `.sha256` sidecar) to the published release. The updater consumes the exact `PressPlayAnimeMediaStudio.exe` asset name. Future releases must use higher `X.Y.Z` versions, such as `v0.8.0` or `v0.8.1`; do not reuse an already published version number.
 
 The updater calls GitHub's `GET /repos/{owner}/{repo}/releases/latest` endpoint, so draft and prerelease releases are not installed. The asset must include GitHub's SHA-256 digest metadata. The updater rejects an asset without a valid SHA-256 digest rather than installing it without verification.
 

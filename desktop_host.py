@@ -48,6 +48,61 @@ def configure_logging() -> Path:
     return data_dir
 
 
+
+class ShutdownBridge:
+    """Coordinates a visible shutdown sequence before the native window closes."""
+
+    def __init__(self) -> None:
+        import threading
+        self._lock = threading.RLock()
+        self._window = None
+        self._close_allowed = False
+        self._shutdown_requested = False
+
+    def attach_window(self, window) -> None:
+        self._window = window
+
+    def on_closing(self) -> bool:
+        """Cancel the first native close request and let the UI shut down cleanly."""
+        with self._lock:
+            if self._close_allowed:
+                return True
+            if self._shutdown_requested:
+                return False
+            self._shutdown_requested = True
+            window = self._window
+
+        if window is None:
+            return True
+        try:
+            has_shutdown_handler = window.evaluate_js(
+                "typeof window.PPA_BEGIN_SHUTDOWN === 'function'"
+            )
+            if not has_shutdown_handler:
+                logging.info("Native close occurred before the Media Studio UI was ready")
+                with self._lock:
+                    self._close_allowed = True
+                return True
+            window.evaluate_js("window.PPA_BEGIN_SHUTDOWN('window-close')")
+            logging.info("Native close request intercepted; waiting for managed processes to stop")
+            return False
+        except Exception:
+            logging.exception("Could not start the UI shutdown sequence; allowing native close")
+            with self._lock:
+                self._close_allowed = True
+            return True
+
+    def shutdown_complete(self) -> dict:
+        """Called by the UI only after the backend confirms process cleanup."""
+        with self._lock:
+            self._close_allowed = True
+            window = self._window
+        logging.info("Backend confirmed shutdown; closing the native desktop window")
+        if window is not None:
+            import threading
+            threading.Thread(target=window.destroy, daemon=True, name="desktop-host-final-close").start()
+        return {"ok": True}
+
 def main() -> int:
     data_dir = configure_logging()
     if len(sys.argv) != 2:
@@ -59,7 +114,8 @@ def main() -> int:
     import webview
 
     logging.info("Starting pywebview using the Edge WebView2 renderer at %s", start_url)
-    webview.create_window(
+    shutdown_bridge = ShutdownBridge()
+    window = webview.create_window(
         APP_TITLE,
         start_url,
         width=1440,
@@ -67,7 +123,10 @@ def main() -> int:
         min_size=(1080, 720),
         resizable=True,
         frameless=False,
+        js_api=shutdown_bridge,
     )
+    shutdown_bridge.attach_window(window)
+    window.events.closing += shutdown_bridge.on_closing
     # Deliberately force WebView2: do not silently fall back to legacy MSHTML.
     # WebView2 Evergreen Runtime is a Windows prerequisite for this native UI.
     webview.start(

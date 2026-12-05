@@ -79,8 +79,17 @@ class PressPlayIntegrationTests(unittest.TestCase):
             def site_request(api_url, path, method="GET", token="", body=None, timeout=25):
                 calls.append((api_url, path, method, token, body, timeout))
                 if path.endswith("/presign"):
-                    return {"key": "episodes/my-show/s01e01/subtitles.ass", "uploadUrl": "https://upload.example/signed"}
-                return {"attached": True, "episodeId": "episode-1", "subtitleUrl": "episodes/my-show/s01e01/subtitles.ass", "subtitleLanguage": "jpn"}
+                    return {
+                        "key": "episodes/my-show/s01e01/subtitles.ass",
+                        "uploadUrl": "https://upload.example/signed",
+                        "fileUrl": "https://private-bucket.s3.us-west-004.backblazeb2.com/episodes/my-show/s01e01/subtitles.ass",
+                    }
+                return {
+                    "attached": True,
+                    "episodeId": "episode-1",
+                    "subtitleUrl": "https://private-bucket.s3.us-west-004.backblazeb2.com/episodes/my-show/s01e01/subtitles.ass",
+                    "subtitleLanguage": "jpn",
+                }
             mock_response = MagicMock()
             mock_response.__enter__.return_value.status = 200
             headers = {"X-Local-App-Token": studio.APP_TOKEN}
@@ -103,7 +112,40 @@ class PressPlayIntegrationTests(unittest.TestCase):
             self.assertEqual(calls[0][4]["sizeBytes"], len(original))
             self.assertEqual(calls[0][4]["contentType"], "text/plain")
             self.assertEqual(calls[1][1], "/api/media-studio/episodes/subtitle/attach")
-            self.assertEqual(calls[1][4], {"episodeId": "episode-1", "key": "episodes/my-show/s01e01/subtitles.ass", "language": "jpn"})
+            expected_b2_url = "https://private-bucket.s3.us-west-004.backblazeb2.com/episodes/my-show/s01e01/subtitles.ass"
+            self.assertEqual(calls[1][4], {
+                "episodeId": "episode-1",
+                "key": "episodes/my-show/s01e01/subtitles.ass",
+                "fileUrl": expected_b2_url,
+                "language": "jpn",
+            })
+            self.assertEqual(response.json()["subtitle_url"], expected_b2_url)
+
+    def test_retry_attachment_forwards_canonical_b2_url_to_episode_field(self):
+        from unittest.mock import patch
+        pending = {
+            "episode_id": "episode-1",
+            "key": "episodes/my-show/s01e01/subtitles.ssa",
+            "file_url": "https://private-bucket.s3.us-west-004.backblazeb2.com/episodes/my-show/s01e01/subtitles.ssa",
+            "language": "eng",
+        }
+        connection = {"api_url": "https://pressplayanime.example", "token": "a" * 43}
+        with patch.object(studio, "_pressplay_request", return_value={"attached": True}) as request, \
+             patch.object(studio, "_save_pending_pressplay_subtitle"):
+            studio._attach_pending_pressplay_subtitle(connection, pending)
+        request.assert_called_once_with(
+            "https://pressplayanime.example",
+            "/api/media-studio/episodes/subtitle/attach",
+            "POST",
+            token="a" * 43,
+            body={
+                "episodeId": "episode-1",
+                "key": "episodes/my-show/s01e01/subtitles.ssa",
+                "fileUrl": "https://private-bucket.s3.us-west-004.backblazeb2.com/episodes/my-show/s01e01/subtitles.ssa",
+                "language": "eng",
+            },
+            timeout=45,
+        )
 
     def test_ass_upload_rejects_non_ass_extensions(self):
         from unittest.mock import patch

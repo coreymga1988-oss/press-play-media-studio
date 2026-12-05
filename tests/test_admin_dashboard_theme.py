@@ -50,7 +50,7 @@ def test_admin_style_navigation_keeps_existing_page_hooks():
 
 def test_embedded_ui_and_release_versions_match_source():
     payload = ROOT / "launcher" / "payload"
-    assert (ROOT / "VERSION").read_text().strip() == "0.7.7"
-    assert (payload / "VERSION").read_text().strip() == "0.7.7"
+    assert (ROOT / "VERSION").read_text().strip() == "0.7.9"
+    assert (payload / "VERSION").read_text().strip() == "0.7.9"
     for relative in ("web/index.html", "web/styles.css", "web/app.js"):
         assert (ROOT / relative).read_bytes() == (payload / relative).read_bytes()

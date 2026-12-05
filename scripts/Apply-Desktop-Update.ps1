@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][int]$ParentProcessId,
     [Parameter(Mandatory = $true)][string]$TargetExe,
@@ -9,6 +9,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Move-FileWithRetry([string]$Source, [string]$Destination) {
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 20; $attempt++) {
+        try {
+            [System.IO.File]::Move($Source, $Destination)
+            return
+        } catch {
+            $lastError = $_
+            if ($attempt -lt 20) { Start-Sleep -Milliseconds 400 }
+        }
+    }
+    throw "Windows did not release an update file lock after 20 attempts: $($lastError.Exception.Message)"
+}
 
 function Write-UpdateLog([string]$Message) {
     try {
@@ -141,7 +155,22 @@ try {
         }
 
         $parent = Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue
+        $sameLauncherStillRunning = $false
         if ($null -ne $parent) {
+            try {
+                $parentPath = $parent.Path
+                $sameLauncherStillRunning = [string]::Equals(
+                    [System.IO.Path]::GetFullPath($parentPath),
+                    $target,
+                    [System.StringComparison]::OrdinalIgnoreCase
+                )
+            } catch {
+                # If the process path cannot be inspected, keep waiting rather
+                # than risk replacing an executable that may still be running.
+                $sameLauncherStillRunning = $true
+            }
+        }
+        if ($sameLauncherStillRunning) {
             & $script:showInstallerState 'Waiting for PressPlayAnime to close…' 'Finishing shutdown safely before replacing the application file.' 24
             return
         }
@@ -156,11 +185,11 @@ try {
 
             & $script:showInstallerState 'Backing up the current version…' 'Keeping a rollback copy until the new version starts.' 65
             if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }
-            Move-Item -LiteralPath $target -Destination $backup
+            Move-FileWithRetry -Source $target -Destination $backup
             $targetMovedToBackup = $true
 
             & $script:showInstallerState 'Installing the new version…' 'Replacing the old executable with the verified release.' 82
-            Move-Item -LiteralPath $staged -Destination $target
+            Move-FileWithRetry -Source $staged -Destination $target
             if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
                 throw 'The new application executable was not found after replacement.'
             }

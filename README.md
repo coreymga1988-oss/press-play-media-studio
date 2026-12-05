@@ -1,6 +1,14 @@
-# PressPlayAnime Media Studio v0.7.7 (Windows x64)
+# PressPlayAnime Media Studio v0.7.9 (Windows x64)
 
 A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
+
+## v0.7.9 Coordinated shutdown and reliable update handoff
+
+Closing Media Studio now shows a dedicated shutdown screen. Both the title-bar X and the in-app Close application command use the same sequence: the backend stops application-managed encoder/uploader processes, releases temporary Backblaze sessions, restores the normal power policy, and reports completion before the native window closes. The launcher supervises its backend and WebView host with bounded waits and targeted process-tree termination fallbacks, avoiding an indefinite wait when a Windows Job Object cannot be assigned. A staged GitHub update is handed to the installer only after the launcher confirms that its managed child processes have exited.
+
+## v0.7.8 Episode ASS/SSA admin field URL
+
+Media Studio now stores the canonical private Backblaze B2 HTTPS URL in the exact `episodes.subtitleUrl` field shown in Admin → Series & Episodes → Timed ASS / SSA subtitle file (.ass / .ssa). The website validates that the URL resolves to the uploaded object for the selected episode. The subtitle language remains in `episodes.subtitleLanguage`.
 
 ## v0.7.7 Episode ASS/SSA subtitle attachment
 

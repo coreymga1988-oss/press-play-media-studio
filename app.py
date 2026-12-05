@@ -146,6 +146,35 @@ CLIENT_STARTUP_GRACE = 180.0
 APP_STARTED_AT = time.time()
 SHUTDOWN_STARTED = False
 SHUTDOWN_LOCK = threading.Lock()
+SHUTDOWN_STATUS_LOCK = threading.RLock()
+SHUTDOWN_STATUS: dict[str, Any] = {
+    "phase": "idle",
+    "detail": "The application is running.",
+    "active_processes": 0,
+    "updated_at": time.time(),
+}
+
+
+def _set_shutdown_status(phase: str, detail: str, active_processes: int | None = None) -> None:
+    with SHUTDOWN_STATUS_LOCK:
+        SHUTDOWN_STATUS["phase"] = phase
+        SHUTDOWN_STATUS["detail"] = detail
+        if active_processes is not None:
+            SHUTDOWN_STATUS["active_processes"] = max(0, int(active_processes))
+        SHUTDOWN_STATUS["updated_at"] = time.time()
+
+
+def _count_active_managed_processes() -> int:
+    with PROCESS_TREE_LOCK:
+        processes = list(PROCESS_OBJECTS.values())
+    active = 0
+    for process in processes:
+        try:
+            if process.poll() is None:
+                active += 1
+        except Exception:
+            active += 1
+    return active
 
 # Windows Job Objects own every child process launched for a task. Closing the
 # job handle terminates the entire process tree (PowerShell, FFmpeg, Shaka, B2,
@@ -894,6 +923,9 @@ def _attach_pending_pressplay_subtitle(connection: dict[str, Any], pending: dict
         body={
             "episodeId": str(pending["episode_id"]),
             "key": str(pending["key"]),
+            # Save the same canonical private B2 HTTPS URL the website's
+            # Timed ASS / SSA admin UploadField stores in episodes.subtitleUrl.
+            **({"fileUrl": str(pending.get("file_url"))} if pending.get("file_url") else {}),
             "language": str(pending.get("language") or "eng"),
         },
         timeout=45,
@@ -952,9 +984,12 @@ def pressplay_upload_subtitle(payload: PressPlaySubtitleUploadPayload):
     )
     upload_url = str(signed.get("uploadUrl") or "")
     key = str(signed.get("key") or "")
+    file_url = str(signed.get("fileUrl") or "").strip()
     parsed_upload = urllib.parse.urlsplit(upload_url)
-    if not key or not upload_url or parsed_upload.scheme != "https":
-        raise HTTPException(502, "PressPlayAnime returned an invalid secure subtitle upload destination.")
+    parsed_file_url = urllib.parse.urlsplit(file_url)
+    if (not key or not upload_url or parsed_upload.scheme != "https"
+            or not file_url or parsed_file_url.scheme != "https" or not parsed_file_url.netloc):
+        raise HTTPException(502, "PressPlayAnime returned an invalid secure subtitle upload destination or episode field URL.")
     put_request = urllib.request.Request(
         upload_url,
         data=original_bytes,
@@ -974,6 +1009,7 @@ def pressplay_upload_subtitle(payload: PressPlaySubtitleUploadPayload):
     pending = {
         "episode_id": payload.episode_id,
         "key": key,
+        "file_url": file_url,
         "language": language,
         "filename": file_path.name,
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
@@ -983,7 +1019,7 @@ def pressplay_upload_subtitle(payload: PressPlaySubtitleUploadPayload):
         attached = _attach_pending_pressplay_subtitle(connection, pending)
         return {
             "uploaded": True, "attached": True, "episode_id": payload.episode_id,
-            "key": key, "subtitle_url": attached.get("subtitleUrl") or key,
+            "key": key, "subtitle_url": attached.get("subtitleUrl") or file_url,
             "subtitle_language": attached.get("subtitleLanguage") or language,
             "filename": file_path.name,
         }
@@ -1029,7 +1065,7 @@ def pressplay_attach_subtitle(payload: PressPlaySubtitleAttachPayload):
     return {
         "attached": True,
         "episode_id": result.get("episodeId") or pending.get("episode_id"),
-        "subtitle_url": result.get("subtitleUrl") or pending.get("key"),
+        "subtitle_url": result.get("subtitleUrl") or pending.get("file_url") or pending.get("key"),
         "subtitle_language": result.get("subtitleLanguage") or pending.get("language") or "eng",
     }
 
@@ -2530,6 +2566,7 @@ def _request_server_shutdown(reason: str, delay: float = 0.0) -> None:
         if SHUTDOWN_STARTED:
             return
         SHUTDOWN_STARTED = True
+    _set_shutdown_status("requested", "Shutdown requested. Preparing to stop background work.", _count_active_managed_processes())
 
     def stop():
         if delay:
@@ -2539,8 +2576,16 @@ def _request_server_shutdown(reason: str, delay: float = 0.0) -> None:
                 log.write(f"[{_now()}] Shutting down local server: {reason}\n")
         except Exception:
             pass
+
+        _set_shutdown_status("stopping_processes", "Stopping encoder, packager, uploader, and other application-managed processes.", _count_active_managed_processes())
         # Stop app-owned process trees before allowing the web server to exit.
         _terminate_all_tracked_processes()
+        remaining = _count_active_managed_processes()
+        _set_shutdown_status("releasing_resources", "All managed child processes have stopped. Releasing temporary upload credentials and restoring normal power settings.", remaining)
+        # Run cleanup before reporting completion; atexit runs it again as a
+        # defensive idempotent pass when the interpreter exits.
+        _shutdown_cleanup()
+        _set_shutdown_status("complete", "All application-managed child processes have stopped and temporary resources have been released.", _count_active_managed_processes())
         if SERVER is not None:
             SERVER.should_exit = True
 
@@ -2910,10 +2955,18 @@ def _shutdown_cleanup() -> None:
         _cleanup_b2_session(session_id)
 
 
+@app.get("/api/shutdown/status")
+def shutdown_status():
+    with SHUTDOWN_STATUS_LOCK:
+        snapshot = dict(SHUTDOWN_STATUS)
+    snapshot["active_processes"] = _count_active_managed_processes()
+    return snapshot
+
+
 @app.post("/api/exit")
 def exit_application():
     _request_server_shutdown("user selected Exit", delay=0.35)
-    return {"closing": True}
+    return {"closing": True, "status_url": "/api/shutdown/status"}
 
 
 atexit.register(_shutdown_cleanup)
@@ -2934,6 +2987,44 @@ def _b2_session_reaper() -> None:
             pass
 
 
+class _DirectDesktopShutdownBridge:
+    """Small pywebview bridge for direct (non-Go-launcher) desktop starts."""
+
+    def __init__(self) -> None:
+        self.window = None
+        self.close_allowed = False
+        self.close_requested = False
+        self.lock = threading.RLock()
+
+    def on_closing(self) -> bool:
+        with self.lock:
+            if self.close_allowed:
+                return True
+            if self.close_requested:
+                return False
+            self.close_requested = True
+        if self.window is None:
+            return True
+        try:
+            ready = self.window.evaluate_js("typeof window.PPA_BEGIN_SHUTDOWN === 'function'")
+            if ready:
+                self.window.evaluate_js("window.PPA_BEGIN_SHUTDOWN('window-close')")
+                return False
+        except Exception:
+            logging.exception("Could not initiate the desktop shutdown UI")
+        with self.lock:
+            self.close_allowed = True
+        return True
+
+    def shutdown_complete(self) -> dict[str, bool]:
+        with self.lock:
+            self.close_allowed = True
+            window = self.window
+        if window is not None:
+            threading.Thread(target=window.destroy, daemon=True, name="direct-desktop-final-close").start()
+        return {"ok": True}
+
+
 def _run_native_desktop_window(server: Any, url: str) -> None:
     """Run the local API beside a native pywebview window for direct launches.
 
@@ -2951,6 +3042,7 @@ def _run_native_desktop_window(server: Any, url: str) -> None:
             "requirements with: python -m pip install -r requirements-desktop.txt"
         ) from exc
 
+    shutdown_bridge = _DirectDesktopShutdownBridge()
     window = webview.create_window(
         APP_NAME,
         url,
@@ -2959,14 +3051,18 @@ def _run_native_desktop_window(server: Any, url: str) -> None:
         min_size=(1080, 720),
         resizable=True,
         frameless=False,
+        js_api=shutdown_bridge,
     )
+    shutdown_bridge.window = window
+    window.events.closing += shutdown_bridge.on_closing
 
     def serve() -> None:
         try:
             server.run()
         finally:
             # The explicit Exit route and the client-close watchdog both stop
-            # Uvicorn. Close the native window as soon as the API is done.
+            # Uvicorn. Permit this final programmatic close after cleanup.
+            shutdown_bridge.close_allowed = True
             try:
                 window.destroy()
             except Exception:

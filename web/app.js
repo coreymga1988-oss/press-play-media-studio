@@ -104,6 +104,99 @@
     }
     return data;
   }
+  let shutdownSequenceStarted = false;
+  let shutdownExitAccepted = false;
+  let shutdownPollTimer = null;
+  const shutdownDelay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function notifyNativeHostShutdownComplete() {
+    const bridge = window.pywebview?.api?.shutdown_complete;
+    if (typeof bridge === 'function') {
+      try { await bridge(); return true; } catch (error) { console.warn('Native shutdown notification failed:', error); }
+    }
+    $('shutdownTitle').textContent = 'Shutdown complete';
+    $('shutdownMessage').textContent = 'All application-managed processes have stopped. You may now close this window.';
+    $('shutdownPhase').textContent = 'All processes stopped';
+    $('shutdownCount').textContent = '0 running';
+    $('shutdownProgress').style.width = '100%';
+    return false;
+  }
+
+  async function pollShutdownStatus() {
+    const startedAt = Date.now();
+    let serverWasReachable = false;
+    let failuresAfterExit = 0;
+    while (Date.now() - startedAt < 120000) {
+      try {
+        const status = await api('/api/shutdown/status');
+        serverWasReachable = true;
+        const phase = status.phase || 'stopping_processes';
+        const pct = phase === 'requested' ? 18 : phase === 'stopping_processes' ? 46 : phase === 'releasing_resources' ? 82 : phase === 'complete' ? 100 : 28;
+        $('shutdownProgress').style.width = `${pct}%`;
+        $('shutdownPhase').textContent = status.detail || 'Stopping application processes…';
+        const count = Number(status.active_processes || 0);
+        $('shutdownCount').textContent = `${count} running`;
+        if (phase === 'complete' && count === 0) {
+          $('shutdownTitle').textContent = 'Everything is safely closed';
+          $('shutdownMessage').textContent = 'All application-managed processes have stopped and temporary resources have been released.';
+          await shutdownDelay(700);
+          await notifyNativeHostShutdownComplete();
+          return;
+        }
+      } catch (error) {
+        failuresAfterExit += 1;
+        // A successful /api/exit followed by an unavailable local API means
+        // Uvicorn has stopped. The Go launcher is waiting for this host close.
+        if (shutdownExitAccepted && (serverWasReachable || failuresAfterExit >= 2)) {
+          $('shutdownTitle').textContent = 'Everything is safely closed';
+          $('shutdownMessage').textContent = 'The local server has stopped. The launcher is completing the final process check.';
+          $('shutdownPhase').textContent = 'Local server stopped';
+          $('shutdownCount').textContent = '0 server processes';
+          $('shutdownProgress').style.width = '100%';
+          await shutdownDelay(900);
+          await notifyNativeHostShutdownComplete();
+          return;
+        }
+      }
+      await shutdownDelay(450);
+    }
+    $('shutdownTitle').textContent = 'Shutdown is taking longer than expected';
+    $('shutdownMessage').textContent = 'The application is still waiting for a process to stop. Keep this window open; the launcher will not start the update until cleanup finishes.';
+    $('shutdownPhase').textContent = 'Still waiting for processes';
+    $('shutdownCount').textContent = 'Check application-startup.log';
+  }
+
+  function beginApplicationShutdown(reason = 'user') {
+    if (shutdownSequenceStarted) return;
+    shutdownSequenceStarted = true;
+    disconnectSent = true;
+    clearInterval(clientHeartbeatTimer);
+    const overlay = $('shutdownOverlay');
+    overlay.classList.add('active');
+    overlay.setAttribute('aria-hidden', 'false');
+    document.body.setAttribute('data-shutting-down', 'true');
+    $('shutdownPhase').textContent = reason === 'window-close' ? 'Closing window safely…' : 'Preparing to close…';
+    $('shutdownMessage').textContent = 'Stopping encoder, packager, uploader, and background tasks before closing the application.';
+    $('shutdownProgress').style.width = '12%';
+    $('shutdownCount').textContent = 'Checking processes';
+    (async () => {
+      try {
+        await api('/api/exit', { method: 'POST', body: JSON.stringify({ reason }) });
+        shutdownExitAccepted = true;
+      } catch (error) {
+        // If server is already stopping, the subsequent health/status checks
+        // below will confirm that it is no longer accepting requests.
+        console.warn('Shutdown request did not receive a response:', error);
+        shutdownExitAccepted = true;
+      }
+      await pollShutdownStatus();
+    })();
+  }
+
+  // The native host calls this when the user clicks the title-bar X. Returning
+  // False from its close event keeps the WebView open until this sequence ends.
+  window.PPA_BEGIN_SHUTDOWN = beginApplicationShutdown;
+
   function showPage(name) {
     document.querySelectorAll('.page').forEach(el => el.classList.toggle('active', el.id === `page-${name}`));
     document.querySelectorAll('.nav-item[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === name));
@@ -745,7 +838,7 @@
       const extension = /\.(ass|ssa)(?:[?#].*)?$/i.exec(subtitleUrl)?.[1]?.toUpperCase() || 'ASS/SSA';
       $('pressAssStatus').textContent = `This episode already has an ${extension} subtitle attached (${language}). Uploading another file replaces the episode's current subtitle track.`;
     } else {
-      $('pressAssStatus').textContent = 'No separate ASS/SSA subtitle is attached to this episode yet. Uploading will save subtitleUrl and subtitleLanguage on the episode.';
+      $('pressAssStatus').textContent = 'No separate ASS/SSA subtitle is attached yet. Uploading will populate Admin → Series & Episodes → Timed ASS / SSA subtitle file (.ass / .ssa) with the private B2 HTTPS URL (episodes.subtitleUrl), and save the selected language.';
     }
     const pendingForEpisode = Boolean(state.pendingSubtitleEpisodeId && episode && String(state.pendingSubtitleEpisodeId) === String(episode.id));
     const pendingForOtherEpisode = Boolean(state.pendingSubtitleEpisodeId && episode && !pendingForEpisode);
@@ -915,7 +1008,7 @@
         episode.subtitleLanguage = result.subtitle_language || language;
         state.pendingSubtitleEpisodeId = '';
         state.pendingSubtitleFilename = '';
-        $('pressAssStatus').textContent = `Uploaded and attached ${result.filename || fileStem(filePath)} to ${episode.title || `Episode ${episode.episodeNumber}`}. The original ASS/SSA content was not converted.`;
+        $('pressAssStatus').textContent = `Uploaded and attached ${result.filename || fileStem(filePath)} to ${episode.title || `Episode ${episode.episodeNumber}`}. Its private B2 HTTPS URL is saved in the episode's Timed ASS / SSA subtitle file field. The original ASS/SSA content was not converted.`;
         toast('ASS/SSA subtitle uploaded and attached to the selected episode.');
       } else {
         state.pendingSubtitleEpisodeId = String(episode.id);
@@ -1226,10 +1319,9 @@
     catch (err) { toast(err.message, true); }
   });
   $('exitApp').addEventListener('click', async () => {
-    if (!confirm('Close PressPlayAnime Media Studio? Any running task will be interrupted.')) return;
+    if (!confirm('Close PressPlayAnime Media Studio? Any running task will be interrupted. The app will show its shutdown status before closing.')) return;
     try { if (state.b2Session) await api(`/api/b2/session/${encodeURIComponent(state.b2Session)}`, { method: 'DELETE' }); } catch {}
-    try { await api('/api/exit', { method: 'POST', body: '{}' }); window.close(); }
-    catch { window.close(); }
+    beginApplicationShutdown('exit-button');
   });
 
   (async function init() {

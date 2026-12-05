@@ -167,7 +167,7 @@
           <div class="update-status-row"><span class="update-status-dot" id="desktopUpdateDot"></span><span id="desktopUpdateMessage" aria-live="polite">The app checks for updates before opening.</span></div>
           <div class="update-progress-track" role="progressbar" aria-label="Desktop update progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="desktopUpdateProgressTrack"><div class="update-progress-bar" id="desktopUpdateProgressBar"></div></div>
           <div class="update-progress-meta"><span id="desktopUpdateDetail">Updates are verified before installation.</span><span id="desktopUpdateProgressText">0%</span></div>
-          <p class="help">A downloaded update is installed safely when the app closes, then the new version starts automatically. Active encoding and upload work is not interrupted.</p>
+          <p class="help">A downloaded update is installed after the shutdown screen confirms that the backend and its managed processes have stopped. Finish active encoding or upload work before closing; unfinished work is cancelled during shutdown.</p>
         </div>
         <div class="panel">
           <div class="panel-head"><div><div class="eyebrow">DEPENDENCY MANAGER</div><h3>Required tools</h3><p class="muted small">PressPlayAnime Media Studio can download and configure these dependencies for you.</p></div><button class="btn btn-secondary" id="refreshDependencies">Check again ↻</button></div>
@@ -189,6 +189,18 @@
     </main>
   </div>
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+  <section class="shutdown-overlay" id="shutdownOverlay" aria-live="polite" aria-hidden="true">
+    <div class="shutdown-card">
+      <div class="shutdown-brand"><img src="/static/logo.png" alt=""><span>PRESSPLAYANIME <small>MEDIA STUDIO</small></span></div>
+      <div class="shutdown-orbit"><span></span></div>
+      <div class="eyebrow">SAFE APPLICATION SHUTDOWN</div>
+      <h2 id="shutdownTitle">Closing Media Studio</h2>
+      <p id="shutdownMessage">Stopping background processes and releasing application resources.</p>
+      <div class="shutdown-track"><div id="shutdownProgress"></div></div>
+      <div class="shutdown-status-row"><span id="shutdownPhase">Preparing shutdown…</span><span id="shutdownCount">Checking processes</span></div>
+      <div class="shutdown-footnote">Keep this window open. It will close automatically after all application-managed processes have stopped.</div>
+    </div>
+  </section>
   <dialog id="confirmDialog" class="confirm-dialog"><form method="dialog"><div class="dialog-icon">↑</div><h3>Confirm Backblaze upload</h3><p id="confirmText">Upload the selected folder to the selected bucket?</p><div class="dialog-actions"><button class="btn btn-secondary" value="cancel">Cancel</button><button class="btn btn-primary" id="confirmUpload" value="confirm">Upload files</button></div></form></dialog>
 </body>
 </html>

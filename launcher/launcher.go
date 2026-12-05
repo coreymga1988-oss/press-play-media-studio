@@ -41,7 +41,7 @@ var embedded embed.FS
 var updateConfigJSON []byte
 
 // appVersion is overridden by the Windows release workflow from the Git tag.
-var appVersion = "0.7.7"
+var appVersion = "0.7.9"
 
 const (
 	productName   = "PressPlayAnime Media Studio"
@@ -1836,6 +1836,74 @@ func setupAndLaunch(dataDir, statusURL string) (bool, error) {
 	return false, nil
 }
 
+func waitForChildExit(done <-chan error, timeout time.Duration) (bool, error) {
+	if done == nil {
+		return true, nil
+	}
+	select {
+	case err, ok := <-done:
+		if !ok {
+			return true, nil
+		}
+		return true, err
+	case <-time.After(timeout):
+		return false, nil
+	}
+}
+
+func killWindowsProcessTree(dataDir, label string, cmd *exec.Cmd, done <-chan error, closeJob func(), grace time.Duration) bool {
+	if cmd == nil || cmd.Process == nil {
+		_, _ = waitForChildExit(done, grace)
+		return true
+	}
+	if stopped, waitErr := waitForChildExit(done, grace); stopped {
+		if waitErr != nil {
+			logLine(dataDir, label+" exited: "+waitErr.Error())
+		}
+		return true
+	}
+	logLine(dataDir, label+" did not exit gracefully; closing its Windows Job Object")
+	if closeJob != nil {
+		closeJob()
+	}
+	if stopped, waitErr := waitForChildExit(done, 4*time.Second); stopped {
+		if waitErr != nil {
+			logLine(dataDir, label+" exited after Job Object cleanup: "+waitErr.Error())
+		}
+		return true
+	}
+	// A Job Object may be unavailable on a host that already belongs to a
+	// restrictive parent job. Use taskkill against this exact child PID/tree
+	// as a fallback; never search for or terminate processes by image name.
+	pid := strconv.Itoa(cmd.Process.Pid)
+	taskkillCtx, cancelTaskkill := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancelTaskkill()
+	taskkill := exec.CommandContext(taskkillCtx, "taskkill.exe", "/PID", pid, "/T", "/F")
+	taskkill.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	output, taskErr := taskkill.CombinedOutput()
+	if taskErr != nil {
+		logLine(dataDir, label+" taskkill fallback reported: "+taskErr.Error()+" "+tail(string(output), 1200))
+	} else {
+		logLine(dataDir, label+" process tree was terminated with taskkill /T /F")
+	}
+	if stopped, waitErr := waitForChildExit(done, 6*time.Second); stopped {
+		if waitErr != nil {
+			logLine(dataDir, label+" exited after process-tree fallback: "+waitErr.Error())
+		}
+		return true
+	}
+	logLine(dataDir, label+" parent process still exists; issuing a final targeted process termination")
+	_ = cmd.Process.Kill()
+	if stopped, waitErr := waitForChildExit(done, 6*time.Second); stopped {
+		if waitErr != nil {
+			logLine(dataDir, label+" exited after final termination: "+waitErr.Error())
+		}
+		return true
+	}
+	logLine(dataDir, "ERROR: "+label+" could not be confirmed stopped; leaving shutdown supervisor alive rather than releasing the single-instance guard")
+	return false
+}
+
 func main() {
 	if updateHelperInProgress() {
 		messageBox(productName, "A verified PressPlayAnime update is being installed. Please launch the application again in a few moments.", 0x40)
@@ -1910,19 +1978,24 @@ func main() {
 		cmd, done := backendCmd, backendDone
 		backendMu.Unlock()
 		if done != nil {
-			select {
-			case waitErr, ok := <-done:
-				if ok && waitErr != nil {
+			if stopped, waitErr := waitForChildExit(done, 3*time.Second); stopped {
+				if waitErr != nil {
 					logLine(dataDir, "Backend exited after startup failure: "+waitErr.Error())
 				}
-			default:
-				closeBackendJob()
-				if cmd != nil && cmd.Process != nil {
-					_ = cmd.Process.Kill()
+			} else {
+				_ = killWindowsProcessTree(dataDir, "Media Studio backend after startup failure", cmd, done, closeBackendJob, 1*time.Second)
+			}
+		}
+		desktopMu.Lock()
+		hostCmd, hostDone := desktopCmd, desktopDone
+		desktopMu.Unlock()
+		if hostDone != nil {
+			if stopped, hostErr := waitForChildExit(hostDone, 3*time.Second); stopped {
+				if hostErr != nil {
+					logLine(dataDir, "Native host exited after startup failure: "+hostErr.Error())
 				}
-				if waitErr, ok := <-done; ok && waitErr != nil {
-					logLine(dataDir, "Backend terminated after startup failure: "+waitErr.Error())
-				}
+			} else {
+				_ = killWindowsProcessTree(dataDir, "Native desktop host after startup failure", hostCmd, hostDone, closeDesktopJob, 1*time.Second)
 			}
 		}
 		closeBackendJob()
@@ -1930,59 +2003,71 @@ func main() {
 		return
 	}
 
-	// The launcher supervises both the backend and the native WebView process.
-	// Closing the window releases the backend's page lease; the explicit Exit
-	// route shuts down the backend, after which the host process is closed here.
+	// Keep the native shutdown page visible until the backend reports that its
+	// managed child processes have stopped. The backend/host are supervised
+	// independently so an unavailable Job Object cannot leave this launcher
+	// waiting forever and holding the singleton mutex.
 	backendMu.Lock()
-	done := backendDone
+	backendCmdSnapshot, done := backendCmd, backendDone
 	backendMu.Unlock()
 	desktopMu.Lock()
-	windowDone := desktopDone
+	desktopCmdSnapshot, windowDone := desktopCmd, desktopDone
 	desktopMu.Unlock()
+	allChildrenStopped := true
 	if done != nil && windowDone != nil {
 		select {
 		case waitErr, ok := <-done:
 			if ok && waitErr != nil {
 				logLine(dataDir, "Media Studio backend exited: "+waitErr.Error())
 			}
-			closeDesktopJob()
-			// Drain the desktop host's completion after closing its Job Object.
-			select {
-			case <-windowDone:
-			case <-time.After(5 * time.Second):
+			// Give the shutdown page/native host a moment to acknowledge the
+			// completed process cleanup and close itself gracefully.
+			if stopped, hostErr := waitForChildExit(windowDone, 6*time.Second); stopped {
+				if hostErr != nil {
+					logLine(dataDir, "Native desktop host exited: "+hostErr.Error())
+				}
+			} else {
+				logLine(dataDir, "Native host did not close after backend completion; forcing only its own process tree")
+				allChildrenStopped = killWindowsProcessTree(dataDir, "Native desktop host", desktopCmdSnapshot, windowDone, closeDesktopJob, 2*time.Second) && allChildrenStopped
 			}
 		case hostErr, ok := <-windowDone:
 			if ok && hostErr != nil {
-				logLine(dataDir, "Native desktop window exited: "+hostErr.Error())
+				logLine(dataDir, "Native desktop window exited unexpectedly: "+hostErr.Error())
 			} else {
-				logLine(dataDir, "Native desktop window closed by the user")
+				logLine(dataDir, "Native desktop window closed; waiting for backend cleanup")
 			}
-			// Give the existing pagehide/disconnect-beacon path time to perform
-			// the backend's graceful shutdown and cancel active tasks. The Job
-			// Object is the safety net if the close event was not delivered.
-			select {
-			case waitErr, ok := <-done:
-				if ok && waitErr != nil {
-					logLine(dataDir, "Media Studio backend exited after desktop window closed: "+waitErr.Error())
+			if stopped, backendErr := waitForChildExit(done, 12*time.Second); stopped {
+				if backendErr != nil {
+					logLine(dataDir, "Media Studio backend exited after the native window closed: "+backendErr.Error())
 				}
-			case <-time.After(12 * time.Second):
-				logLine(dataDir, "Backend did not complete graceful shutdown after the desktop window closed; stopping its managed process tree")
-				closeBackendJob()
-				if waitErr, ok := <-done; ok && waitErr != nil {
-					logLine(dataDir, "Media Studio backend exited after forced shutdown: "+waitErr.Error())
-				}
+			} else {
+				logLine(dataDir, "Backend exceeded graceful shutdown window; forcing its owned process tree")
+				allChildrenStopped = killWindowsProcessTree(dataDir, "Media Studio backend", backendCmdSnapshot, done, closeBackendJob, 2*time.Second) && allChildrenStopped
 			}
 		}
 	} else if done != nil {
-		if waitErr, ok := <-done; ok && waitErr != nil {
-			logLine(dataDir, "Media Studio backend exited: "+waitErr.Error())
+		if stopped, backendErr := waitForChildExit(done, 12*time.Second); stopped {
+			if backendErr != nil {
+				logLine(dataDir, "Media Studio backend exited: "+backendErr.Error())
+			}
+		} else {
+			allChildrenStopped = killWindowsProcessTree(dataDir, "Media Studio backend", backendCmdSnapshot, done, closeBackendJob, 2*time.Second) && allChildrenStopped
 		}
 	} else if windowDone != nil {
-		if hostErr, ok := <-windowDone; ok && hostErr != nil {
-			logLine(dataDir, "Native desktop window exited: "+hostErr.Error())
+		if stopped, hostErr := waitForChildExit(windowDone, 6*time.Second); stopped {
+			if hostErr != nil {
+				logLine(dataDir, "Native desktop host exited: "+hostErr.Error())
+			}
+		} else {
+			allChildrenStopped = killWindowsProcessTree(dataDir, "Native desktop host", desktopCmdSnapshot, windowDone, closeDesktopJob, 2*time.Second) && allChildrenStopped
 		}
 	}
 	closeBackendJob()
 	closeDesktopJob()
+	if !allChildrenStopped {
+		messageBox(productName, "PressPlayAnime Media Studio could not confirm that every managed process has stopped. The update was not installed. Review application-startup.log and update.log in the application data folder before reopening.", 0x10)
+		return
+	}
+
 	startPendingDesktopUpdateAfterShutdown(dataDir)
 }

@@ -1,34 +1,22 @@
-# Applying PressPlayAnime Media Studio v0.7.7
+# Apply Media Studio v0.7.9
 
-This is a complete source overlay containing the v0.7.3 native Windows picker import-path repair, the v0.7.4 supplied application icon, the v0.7.5 styling alignment with the PressPlayAnime Admin and Business Portal dashboards, the v0.7.6 PyInstaller icon-path repair, and the v0.7.7 episode-level ASS/SSA subtitle upload integration.
+1. Extract this source overlay into the existing Media Studio repository and allow files to be overwritten. Keep `.git` and preserve your local configuration and user data.
+2. Commit and push the source changes, then push the `v0.7.9` tag to run the Windows GitHub Actions release build.
+3. Download and install the newly published `PressPlayAnimeMediaStudio.exe` from the v0.7.9 GitHub Release.
+4. Open **Settings → Software Updates** and check for an update. Once it is downloaded and staged, close Media Studio using either the title-bar **X** or **Close application**.
+5. Keep the shutdown page open until it reports that application-managed processes have stopped. The separate Windows installer then replaces the old executable, verifies the new file, and relaunches Media Studio.
 
-## Apply the update
+The update preserves `.git`, saved settings, Backblaze credentials, media files, and existing work/output folders. It does not modify user media or clear saved configuration.
 
-1. Close PressPlayAnime Media Studio and any build windows using this project.
-2. Back up or commit any local source changes you want to keep.
-3. Extract this ZIP into the existing Media Studio repository's top-level folder (the folder containing `app.py` and `Build-Windows-EXE.bat`). Allow matching files to be overwritten.
-4. Do not delete `.git`; this overlay excludes repository metadata so your remote and commit history stay intact.
-5. Run `Build-Windows-EXE.bat` on Windows to rebuild the PyInstaller WebView host and the Go launcher.
-6. Launch the newly built `PressPlayAnimeMediaStudio.exe`. The previously installed executable is not changed until you replace it with the rebuilt one.
+## What changed
 
-## What changed in v0.7.7
+- Added a visible shutdown page for both the title-bar close button and the in-app Close application action.
+- Added backend shutdown status and cleanup of managed encoder, packager, uploader, and other child processes before the server exits.
+- Added a native WebView close bridge so the window stays visible until cleanup is confirmed.
+- Replaced unbounded child-process waits with bounded waits, Windows Job Object cleanup, an exact-PID `taskkill /T /F` fallback, and a final targeted process termination.
+- Prevented the updater from starting until the backend and native desktop host have exited.
+- Hardened the PowerShell update helper with parent-process path verification, SHA-256 revalidation, retryable executable replacement, and rollback.
 
-- Added a separate episode ASS/SSA attachment workflow that uploads original subtitle bytes into the website private Backblaze bucket and saves the object key in `subtitleUrl` with the selected language in `subtitleLanguage`.
-- Added retry handling for uploaded-but-not-attached subtitles, plus a guard that prevents a pending attachment for one episode from being overwritten by another episode upload.
-- The native Windows Explorer picker now has an ASS/SSA-only selection mode. Existing encoder subtitle tracks remain separate and unchanged.
-- The companion PressPlayAnime website source update is supplied separately. Deploy it before using the new feature and re-pair Media Studio afterward to grant `subtitle:write`.
+## Validation
 
-## What changed in v0.7.6
-
-- Fixed the PyInstaller `FileNotFoundError` for `build\pyinstaller\spec\assets\logo.ico` by passing the repository-root icon as an absolute path. The same path is used to generate the Go launcher icon.
-- Added an explicit missing-icon check in the local build script and an icon preflight check in GitHub Actions.
-- Desktop UI styling now follows the actual admin dashboard design tokens and component treatment found in the attached PressPlayAnime source: near-black surfaces, emerald green active and primary states, lime accent highlights, subtle green borders, and DM Sans / Bebas Neue / Orbitron typography.
-- The sidebar is now a compact rounded dashboard navigation card with Workspace, Delivery, and System section labels, following the site's grouped admin navigation.
-- Overview hero, cards, buttons, form controls, badges, and notices were tuned to the site's `neon-card` and dashboard style.
-- All original element IDs, `data-page` hooks, button IDs, and JS event targets are retained.
-- The supplied `logo.ico` remains embedded in both Windows executable layers.
-- The native Windows Explorer `IFileOpenDialog` picker and v0.7.3 import-path fix are retained.
-
-## Verification notes
-
-The source update can be validated on non-Windows hosts with Python tests, JavaScript syntax checks, and Go cross-build / vet. The actual Explorer COM picker and WebView2 desktop window still require final interaction testing on Windows.
+The source suite passes 173 tests plus 3 subtests. Python compilation, JavaScript syntax checks, Windows x64 Go cross-compilation, and Go vet pass. The actual WebView2 title-bar interaction and PowerShell file replacement still require final testing on Windows.

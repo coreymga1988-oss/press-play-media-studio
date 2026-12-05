@@ -63,8 +63,8 @@ def test_verified_update_is_staged_next_to_exe_then_installer_replaces_and_relau
     assert "pending-update.json" in LAUNCHER
     assert "Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue" in HELPER
     assert "Get-FileHash -LiteralPath $staged -Algorithm SHA256" in HELPER
-    assert "Move-Item -LiteralPath $target -Destination $backup" in HELPER
-    assert "Move-Item -LiteralPath $staged -Destination $target" in HELPER
+    assert "Move-FileWithRetry -Source $target -Destination $backup" in HELPER
+    assert "Move-FileWithRetry -Source $staged -Destination $target" in HELPER
     assert "Start-Process -FilePath $target -WorkingDirectory $targetDirectory" in HELPER
     assert "Restored the previous executable" in HELPER
 
@@ -98,7 +98,7 @@ def test_manual_updates_do_not_replace_the_running_executable():
     assert "startDesktopUpdateHelper" not in manual
     assert "startDesktopUpdateHelper(dataDir, pending.StagedPath" in shutdown
     assert "startPendingDesktopUpdateAfterShutdown(dataDir)" in LAUNCHER
-    assert "installed safely when the app closes" in HTML
+    assert "installed after the shutdown screen confirms" in HTML
 
 
 def test_picker_is_embedded_and_checked_before_backend_startup():
@@ -130,3 +130,17 @@ def test_build_injects_release_version_and_checks_picker_payload():
 def test_requirements_are_refreshed_when_release_changes_python_dependencies():
     assert ".ppa-requirements-sha256" in LAUNCHER
     assert "application's Python dependencies could not be installed" in LAUNCHER
+
+
+def test_update_helper_verifies_parent_executable_and_retries_transient_file_locks():
+    assert "function Move-FileWithRetry" in HELPER
+    assert "[System.IO.File]::Move($Source, $Destination)" in HELPER
+    assert "$parent.Path" in HELPER
+    assert "[System.StringComparison]::OrdinalIgnoreCase" in HELPER
+    assert "taskkill.exe" in LAUNCHER
+
+
+def test_release_version_is_aligned_across_launcher_and_source_payload():
+    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "0.7.9"
+    assert (ROOT / "launcher" / "payload" / "VERSION").read_text(encoding="utf-8").strip() == "0.7.9"
+    assert 'var appVersion = "0.7.9"' in LAUNCHER
