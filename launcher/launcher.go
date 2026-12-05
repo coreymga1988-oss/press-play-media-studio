@@ -41,7 +41,7 @@ var embedded embed.FS
 var updateConfigJSON []byte
 
 // appVersion is overridden by the Windows release workflow from the Git tag.
-var appVersion = "0.7.11"
+var appVersion = "0.7.12"
 
 const (
 	productName   = "PressPlayAnime Media Studio"
@@ -1450,7 +1450,7 @@ func fetchLatestDesktopRelease(repo string) (githubReleaseResponse, error) {
 	return release, nil
 }
 
-func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string, dataDir string, onProgress func(downloaded, total int64)) (string, string, error) {
+func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string, dataDir string, onProgress func(downloaded, total int64), onStage func(stage, detail string, progress int)) (string, string, error) {
 	var selected *struct {
 		Name               string `json:"name"`
 		BrowserDownloadURL string `json:"browser_download_url"`
@@ -1513,6 +1513,9 @@ func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string
 	if resp.ContentLength > maxDesktopUpdateBytes {
 		return "", "", errors.New("the Windows update download exceeds the size limit")
 	}
+	if resp.ContentLength >= 0 && resp.ContentLength != selected.Size {
+		return "", "", fmt.Errorf("the Windows update server reported %d bytes, but GitHub metadata specifies %d bytes", resp.ContentLength, selected.Size)
+	}
 
 	stageFile, err := os.CreateTemp(exeDir, ".PressPlayAnimeMediaStudio-update-*.exe")
 	if err != nil {
@@ -1530,8 +1533,14 @@ func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string
 	buf := make([]byte, 1024*1024)
 	var written int64
 	lastProgress := time.Time{}
+	// GitHub's release metadata provides the authoritative asset size. Stop
+	// reading at that exact byte count rather than waiting for a final HTTP EOF.
+	// Some CDN/proxy paths can keep a response stream open after all bytes have
+	// arrived; waiting for that extra EOF left startup stuck at 78%. The signed
+	// SHA-256 digest authenticates the exact bytes we stage below.
+	limitedBody := io.LimitReader(resp.Body, selected.Size)
 	for {
-		n, readErr := resp.Body.Read(buf)
+		n, readErr := limitedBody.Read(buf)
 		if n > 0 {
 			if written+int64(n) > maxDesktopUpdateBytes {
 				return "", "", errors.New("the Windows update download exceeded the size limit")
@@ -1559,26 +1568,50 @@ func downloadVerifiedDesktopUpdate(asset githubReleaseResponse, targetExe string
 	if written != selected.Size {
 		return "", "", fmt.Errorf("the Windows update size did not match GitHub metadata (downloaded %d, expected %d bytes)", written, selected.Size)
 	}
+	if onStage != nil {
+		onStage("verifying", "Download complete. Verifying GitHub SHA-256…", 81)
+	}
 	actualHash := hex.EncodeToString(digest.Sum(nil))
 	if !strings.EqualFold(actualHash, expectedHash) {
 		return "", "", errors.New("the Windows update failed SHA-256 verification and was rejected")
 	}
-	if err := stageFile.Sync(); err != nil {
-		return "", "", err
-	}
 	if err := stageFile.Close(); err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("could not close the downloaded update file: %w", err)
 	}
-
-	stagedPath := filepath.Join(exeDir, ".PressPlayAnimeMediaStudio.update.exe")
-	_ = os.Remove(stagedPath)
-	if err := os.Rename(tempPath, stagedPath); err != nil {
-		return "", "", fmt.Errorf("could not stage the verified update: %w", err)
+	if onStage != nil {
+		onStage("verifying", "Checking the saved executable on disk…", 85)
 	}
+	// Re-read the closed file from disk. This verifies that the staged bytes
+	// actually match the digest, rather than trusting only the HTTP stream.
+	diskFile, err := os.Open(tempPath)
+	if err != nil {
+		return "", "", fmt.Errorf("could not reopen the downloaded update for disk verification: %w", err)
+	}
+	diskHash := sha256.New()
+	diskBytes, copyErr := io.Copy(diskHash, diskFile)
+	closeErr := diskFile.Close()
+	if copyErr != nil {
+		return "", "", fmt.Errorf("could not verify the saved update file: %w", copyErr)
+	}
+	if closeErr != nil {
+		return "", "", fmt.Errorf("could not close the saved update after verification: %w", closeErr)
+	}
+	if diskBytes != selected.Size {
+		return "", "", fmt.Errorf("the saved update file has %d bytes, expected %d bytes", diskBytes, selected.Size)
+	}
+	verifiedDiskHash := hex.EncodeToString(diskHash.Sum(nil))
+	if !strings.EqualFold(verifiedDiskHash, expectedHash) {
+		return "", "", errors.New("the saved update file failed SHA-256 verification and was rejected")
+	}
+	if onStage != nil {
+		onStage("staging", "The update is verified and ready for the installer…", 90)
+	}
+	// Keep the unique CreateTemp path. Replacing a fixed .update.exe name can
+	// fail when a previous helper or antivirus scanner still holds that name.
+	stagedPath := tempPath
 	keepTemp = true
-	_ = os.Remove(tempPath)
-	logLine(dataDir, fmt.Sprintf("Downloaded and SHA-256 verified GitHub release %s (%d bytes)", asset.TagName, written))
-	return stagedPath, actualHash, nil
+	logLine(dataDir, fmt.Sprintf("Downloaded, disk-verified, and staged GitHub release %s (%d bytes)", asset.TagName, written))
+	return stagedPath, verifiedDiskHash, nil
 }
 
 func powershellExecutable() string {
@@ -1705,18 +1738,26 @@ func checkAndStageDesktopUpdate(dataDir string, startup bool) (bool, error) {
 		if total > 0 {
 			percent = 10 + int(float64(downloaded)/float64(total)*68)
 		}
-		setDesktopUpdateState("downloading", fmt.Sprintf("Downloading version %s… %s of %s", release.TagName, formatBytes(downloaded), formatBytes(total)), release.TagName, percent, false, "")
-		setState("Downloading update", fmt.Sprintf("Downloading %s · %s of %s", release.TagName, formatBytes(downloaded), formatBytes(total)), percent)
+		detail := fmt.Sprintf("Downloading %s · %s of %s", release.TagName, formatBytes(downloaded), formatBytes(total))
+		setDesktopUpdateState("downloading", detail, release.TagName, percent, false, "")
+		setState("Downloading update", detail, percent)
+	}, func(stage, detail string, progress int) {
+		setDesktopUpdateState(stage, detail, release.TagName, progress, false, "")
+		label := "Verifying update"
+		if stage == "staging" {
+			label = "Preparing update"
+		}
+		setState(label, detail, progress)
 	})
 	if err != nil {
 		setDesktopUpdateState("failed", "The update could not be downloaded. The current version will be kept.", release.TagName, 0, false, err.Error())
 		return false, err
 	}
 
-	setDesktopUpdateState("verifying", "Download complete. Verifying file size and SHA-256…", release.TagName, 84, false, "")
-	setState("Verifying update", "Checking the downloaded executable against GitHub's published SHA-256 digest", 84)
-	// The download routine has already verified the complete byte count and digest.
-	// Persist only the verified staged file, then hand it to the separate installer.
+	// The download routine has verified the GitHub byte count, stream digest, and
+	// closed staged file from disk. Persist that exact unique path before handoff.
+	setDesktopUpdateState("staging", "Saving the verified update handoff…", release.TagName, 93, false, "")
+	setState("Preparing update installer", "Saving the verified update handoff…", 93)
 	pending := pendingDesktopUpdate{StagedPath: stagedPath, ExpectedSHA256: digest, Version: release.TagName}
 	if err := writePendingDesktopUpdate(dataDir, pending); err != nil {
 		_ = os.Remove(stagedPath)
@@ -1729,6 +1770,7 @@ func checkAndStageDesktopUpdate(dataDir string, startup bool) (bool, error) {
 	logLine(dataDir, fmt.Sprintf("Verified release %s is ready; installation will start after the current launcher closes", release.TagName))
 
 	if startup {
+		setState("Starting update installer", "The verified update is ready. Starting the Windows installer…", 100)
 		if err := startDesktopUpdateHelper(dataDir, stagedPath, digest, true); err != nil {
 			setDesktopUpdateState("failed", "The update is ready, but the installer could not be started. The current version is still installed.", release.TagName, 100, true, err.Error())
 			return false, err

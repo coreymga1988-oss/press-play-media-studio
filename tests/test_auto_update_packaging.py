@@ -33,7 +33,12 @@ def test_launcher_requires_github_sha256_digest_and_verifies_download():
     assert '"sha256:"' in LAUNCHER
     assert "SHA-256 verification" in LAUNCHER
     assert "selected.Size" in LAUNCHER
-    assert "io.LimitReader" in LAUNCHER
+    assert "limitedBody := io.LimitReader(resp.Body, selected.Size)" in LAUNCHER
+    assert "limitedBody.Read(buf)" in LAUNCHER
+    assert "waiting for a final HTTP EOF" in LAUNCHER
+    assert "Checking the saved executable on disk" in LAUNCHER
+    assert "stagedPath := tempPath" in LAUNCHER
+    assert "os.Rename(tempPath, stagedPath)" not in LAUNCHER
 
 
 def test_every_startup_checks_before_starting_the_fastapi_main_app():
@@ -141,6 +146,6 @@ def test_update_helper_verifies_parent_executable_and_retries_transient_file_loc
 
 
 def test_release_version_is_aligned_across_launcher_and_source_payload():
-    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "0.7.11"
-    assert (ROOT / "launcher" / "payload" / "VERSION").read_text(encoding="utf-8").strip() == "0.7.11"
-    assert 'var appVersion = "0.7.11"' in LAUNCHER
+    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "0.7.12"
+    assert (ROOT / "launcher" / "payload" / "VERSION").read_text(encoding="utf-8").strip() == "0.7.12"
+    assert 'var appVersion = "0.7.12"' in LAUNCHER

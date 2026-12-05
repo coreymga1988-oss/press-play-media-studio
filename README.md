@@ -1,6 +1,6 @@
-# PressPlayAnime Media Studio v0.7.11 (Windows x64)
+# PressPlayAnime Media Studio v0.7.12 (Windows x64)
 
-## v0.7.11 — bootstrap loading screen visual alignment
+## v0.7.12 — updater download completion and staging repair
 
 The initial launcher loading screen now matches the main Media Studio and shutdown screen visual system: near-black surfaces, emerald/lime accents, rounded card, branded logo, and coordinated progress styling. Startup and shutdown logic are unchanged.
 A local-only Windows desktop app for the PressPlayAnime HLS/DASH encoder and Backblaze B2 uploader. The FastAPI backend binds to `127.0.0.1` only, and the interface is displayed in a native `pywebview` window using Microsoft Edge WebView2 (no browser tabs or address bar).
