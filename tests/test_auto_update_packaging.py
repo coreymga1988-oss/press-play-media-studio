@@ -141,6 +141,6 @@ def test_update_helper_verifies_parent_executable_and_retries_transient_file_loc
 
 
 def test_release_version_is_aligned_across_launcher_and_source_payload():
-    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "0.7.10"
-    assert (ROOT / "launcher" / "payload" / "VERSION").read_text(encoding="utf-8").strip() == "0.7.10"
-    assert 'var appVersion = "0.7.10"' in LAUNCHER
+    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "0.7.11"
+    assert (ROOT / "launcher" / "payload" / "VERSION").read_text(encoding="utf-8").strip() == "0.7.11"
+    assert 'var appVersion = "0.7.11"' in LAUNCHER
