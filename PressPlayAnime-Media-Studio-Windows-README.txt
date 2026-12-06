@@ -1,8 +1,8 @@
-PRESSPLAYANIME MEDIA STUDIO - WINDOWS X64 v0.7.12
+PRESSPLAYANIME MEDIA STUDIO - WINDOWS X64
 
 INSTALL / START
-1. Extract the complete release ZIP to a folder you control.
-2. Make sure the Microsoft Edge WebView2 Evergreen Runtime is installed. If it is missing, install it from https://developer.microsoft.com/microsoft-edge/webview2/.
+1. Recommended: download and run PressPlayAnimeMediaStudio-Setup-vX.Y.Z.exe from the GitHub Release. It installs the app per-user, creates a Start menu shortcut, offers an optional desktop shortcut, and installs WebView2 Runtime if it is missing.
+2. Alternatively, download PressPlayAnimeMediaStudio.exe and place it in a folder you control. Keep the adjacent PressPlayAnimeMediaStudio_Data folder with it so the app can store its private runtime and settings.
 3. Run PressPlayAnimeMediaStudio.exe. The application opens in a native Windows window with a title bar and no browser tabs or address bar.
 4. First launch requires internet access while the app installs its private Python 3.13 runtime, application libraries, and FFmpeg/FFprobe. Shaka Packager and the Backblaze B2 CLI are bundled. End users do not need Python or Go.
 

@@ -62,11 +62,63 @@ jobs:
           CI: 'true'
         run: call Build-Windows-EXE.bat
 
-      - name: Generate release checksum
+      - name: Install Inno Setup 6
         shell: pwsh
         run: |
-          $hash = (Get-FileHash -LiteralPath 'PressPlayAnimeMediaStudio.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  PressPlayAnimeMediaStudio.exe" | Set-Content -LiteralPath 'PressPlayAnimeMediaStudio.exe.sha256' -Encoding ascii
+          choco install innosetup --version=6.7.1 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup installation failed with exit code $LASTEXITCODE."
+          }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            $command = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+            if ($command) { $iscc = $command.Source }
+          }
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            throw 'Inno Setup installed, but ISCC.exe could not be found.'
+          }
+          "INNO_SETUP_COMPILER=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using Inno Setup compiler: $iscc"
+
+      - name: Download and verify WebView2 Evergreen Bootstrapper
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path 'installer\resources' | Out-Null
+          $bootstrapper = Join-Path $env:GITHUB_WORKSPACE 'installer\resources\MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
+          if (-not (Test-Path -LiteralPath $bootstrapper -PathType Leaf) -or (Get-Item -LiteralPath $bootstrapper).Length -lt 100000) {
+            throw 'The downloaded WebView2 Evergreen Bootstrapper is missing or unexpectedly small.'
+          }
+          $signature = Get-AuthenticodeSignature -FilePath $bootstrapper
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+            throw "The WebView2 Bootstrapper signature was not valid or was not signed by Microsoft. Status: $($signature.Status); signer: $($signature.SignerCertificate.Subject)"
+          }
+          Write-Host "Verified Microsoft-signed WebView2 Bootstrapper ($((Get-Item -LiteralPath $bootstrapper).Length) bytes)."
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $setupScript = Join-Path $env:GITHUB_WORKSPACE 'installer\PressPlayAnimeMediaStudio.iss'
+          & $env:INNO_SETUP_COMPILER "/DAppVersion=$env:PPA_APP_VERSION" $setupScript
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
+          }
+          $installer = Join-Path $env:GITHUB_WORKSPACE "dist\installer\PressPlayAnimeMediaStudio-Setup-v$env:PPA_APP_VERSION.exe"
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw "Inno Setup reported success but the expected installer is missing: $installer"
+          }
+          Write-Host "Created installer: $installer"
+
+      - name: Generate release checksums
+        shell: pwsh
+        run: |
+          $appHash = (Get-FileHash -LiteralPath 'PressPlayAnimeMediaStudio.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$appHash  PressPlayAnimeMediaStudio.exe" | Set-Content -LiteralPath 'PressPlayAnimeMediaStudio.exe.sha256' -Encoding ascii
+
+          $installerName = "PressPlayAnimeMediaStudio-Setup-v$env:PPA_APP_VERSION.exe"
+          $installerPath = Join-Path $env:GITHUB_WORKSPACE "dist\installer\$installerName"
+          $installerHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$installerHash  $installerName" | Set-Content -LiteralPath "$installerPath.sha256" -Encoding ascii
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -76,3 +128,5 @@ jobs:
           files: |
             PressPlayAnimeMediaStudio.exe
             PressPlayAnimeMediaStudio.exe.sha256
+            dist/installer/PressPlayAnimeMediaStudio-Setup-v${{ env.PPA_APP_VERSION }}.exe
+            dist/installer/PressPlayAnimeMediaStudio-Setup-v${{ env.PPA_APP_VERSION }}.exe.sha256

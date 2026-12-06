@@ -10,3 +10,6 @@ launcher/payload/__pycache__/
 launcher/payload/desktop_host/
 
 .build-tools/
+
+# Downloaded by the tagged GitHub release workflow for the Setup package.
+installer/resources/MicrosoftEdgeWebview2Setup.exe

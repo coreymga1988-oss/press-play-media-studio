@@ -99,6 +99,8 @@ Build the release on a 64-bit Windows computer with Python 3.13 x64 installed. R
 
 For direct development launches, `Run-PressPlayAnime-Media-Studio.bat` installs `requirements.txt` plus `requirements-desktop.txt` and runs `app.py` in a native pywebview window. The Go-packaged release uses the separately frozen host to show setup progress before the private Python backend is installed. The backend requirements remain separate from the PyInstaller build requirements.
 
+Every version tag pushed to GitHub also builds an Inno Setup installer (`PressPlayAnimeMediaStudio-Setup-vX.Y.Z.exe`) alongside the existing standalone launcher EXE. The installer is per-user, uses the project logo, offers an optional desktop shortcut, preserves `PressPlayAnimeMediaStudio_Data` when uninstalled, and installs the Microsoft WebView2 Evergreen Runtime bootstrapper only when that runtime is not already registered. The raw `PressPlayAnimeMediaStudio.exe` release asset remains available unchanged for the built-in automatic updater; users can choose the Setup installer for first-time installation or manual upgrades.
+
 ## Verification note
 
 The regression suite covers the isolated Python module-search path used by the private runtime, shared Windows picker modes and filters, Browse routes and initial paths, picker lock release, text/plain disconnect beacons, duplicate-instance detection, launcher health nonces, updater startup ordering, verified install/relaunch handoff, and version injection. JavaScript syntax, Python compilation, Windows x64 GUI cross-compilation, and Go vet are checked in this source environment. The native Windows COM dialog, packaged WebView2 host, installer window, and full update/relaunch sequence still require a real Windows desktop build and test.

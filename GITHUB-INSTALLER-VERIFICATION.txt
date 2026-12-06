@@ -1,0 +1,39 @@
+PressPlayAnime Media Studio — GitHub Inno Setup integration verification
+
+Scope
+- Added a tag-triggered Inno Setup installer build to the existing Windows release workflow.
+- Preserved the existing PressPlayAnimeMediaStudio.exe and its checksum as the stable asset used by the in-app updater.
+- Added a versioned Setup EXE and a separate SHA-256 checksum to each GitHub Release.
+
+Installer behavior
+- Installs per-user under %LOCALAPPDATA%\Programs\PressPlayAnime Media Studio.
+- Uses a stable AppId and previous install directory for upgrade/reinstall behavior.
+- Uses assets/logo.ico as the Setup icon.
+- Creates a Start menu shortcut and offers an optional desktop shortcut.
+- Prompts to close the application if it is running during an upgrade.
+- Preserves PressPlayAnimeMediaStudio_Data when uninstalled; the app stores user configuration and downloaded private runtime components there.
+- Checks the documented WebView2 Evergreen Runtime registry keys. If missing, Setup extracts and runs the Microsoft-signed Evergreen Bootstrapper with /silent /install.
+- The WebView2 bootstrapper is embedded in Setup but not copied into the app install directory.
+
+GitHub Actions behavior
+- Existing trigger remains push of v* version tags only; ordinary commits do not trigger this workflow.
+- Build-Windows-EXE.bat still creates PressPlayAnimeMediaStudio.exe.
+- Installs Inno Setup 6.7.1 on the GitHub Windows runner.
+- Downloads the WebView2 Evergreen Bootstrapper from Microsoft's fwlink and verifies the Authenticode signature and Microsoft publisher.
+- Compiles installer/PressPlayAnimeMediaStudio.iss using the semantic version parsed from the pushed Git tag.
+- Publishes these release assets:
+  - PressPlayAnimeMediaStudio.exe
+  - PressPlayAnimeMediaStudio.exe.sha256
+  - dist/installer/PressPlayAnimeMediaStudio-Setup-vX.Y.Z.exe
+  - dist/installer/PressPlayAnimeMediaStudio-Setup-vX.Y.Z.exe.sha256
+
+Local validation
+- Python test suite: 181 passed, 3 subtests passed.
+- GitHub Actions workflow YAML: parsed successfully.
+- Added regression tests for per-user installation path, data-folder preservation, tagged-version naming, logo/shortcuts, WebView2 bootstrapper behavior, preserving the updater asset name, and tag-only trigger.
+- Static inspection confirms the required installer inputs and app icon exist in the source tree.
+
+Not performed in this environment
+- The actual Inno Setup compiler and Windows release workflow were not run here. GitHub Actions must perform the Windows build and compile the Setup EXE after this source change is committed and a new unused vX.Y.Z tag is pushed.
+- This installer embeds Microsoft's small Evergreen Bootstrapper, not the full offline WebView2 Runtime. If WebView2 is missing, the bootstrapper downloads the current runtime from Microsoft during installation.
+- The app's existing first-launch provisioning of its private Python runtime and FFmpeg/FFprobe remains unchanged and still needs internet access when those components are absent.
